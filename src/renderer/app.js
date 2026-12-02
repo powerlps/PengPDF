@@ -404,7 +404,30 @@ if (new URLSearchParams(location.search).has('selftest')) {
       const got = await pending;
       check('인쇄 창: 고른 설정이 그대로 나옴', got && [got.pages, got.duplex, got.orientation, got.sizing, got.custom],
         [[3, 1], 'shortEdge', 'landscape', 'custom', 79]);
-      localStorage.removeItem('printOptions.v2');
+      // 기본값과 최근 프린터 기억
+      localStorage.removeItem('print.remember');
+      const printerSel = q('#pd-printer');
+      const again = openPrintDialog(L);
+      await wait(300);
+      check('인쇄 창 기본값: 맞추기·양면(긴 쪽)·복사본 1·컬러',
+        [q('input[name="pd-sizing"]:checked').value, q('#pd-duplex').checked, q('input[name="pd-edge"]:checked').value, q('#pd-copies').value, q('#pd-gray').checked],
+        ['fit', true, 'longEdge', '1', false]);
+      const other = [...printerSel.options].map((o) => o.value).find((v) => v !== printerSel.value);
+      if (other) {
+        printerSel.value = other;
+        printerSel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      q('#pd-duplex').checked = false;
+      q('#pd-duplex').dispatchEvent(new Event('change', { bubbles: true }));
+      q('#pd-cancel').click();
+      await again;
+      const third = openPrintDialog(L);
+      await wait(300);
+      check('최근 고른 프린터가 기본 선택 (취소했어도)', printerSel.value, other || printerSel.value);
+      check('양면은 다시 기본값(켜짐)으로', q('#pd-duplex').checked, true);
+      q('#pd-cancel').click();
+      await third;
+      localStorage.removeItem('print.remember');
     }
 
     // 인쇄 결과를 오른쪽 창에 열어 화면으로 확인

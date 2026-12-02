@@ -12,11 +12,14 @@ export const PAPERS = {
   Legal: { w: 215.9, h: 355.6, label: 'Legal (8.5 × 14 in)' },
 };
 
-const STORE = 'printOptions.v2';
+// 기억하는 것: 프린터·용지·방향. 나머지는 매번 기본값(복사본 1, 컬러, 맞추기, 양면)으로 시작
+const STORE = 'print.remember';
+const OLD_STORES = ['printOptions.v2', 'printOptions'];
 const DEFAULTS = {
-  printer: '', copies: 1, gray: false, sizing: 'shrink', custom: 100,
-  duplex: false, edge: 'longEdge', orientation: 'auto', paper: 'A4',
+  printer: '', copies: 1, gray: false, sizing: 'fit', custom: 100,
+  duplex: true, edge: 'longEdge', orientation: 'auto', paper: 'A4',
 };
+const REMEMBER = ['printer', 'paper', 'orientation'];
 const PREVIEW_BOX = { w: 326, h: 296 }; // 미리 보기 용지가 들어가는 칸(px)
 
 const dlg = document.getElementById('print-dlg');
@@ -46,8 +49,21 @@ let paperKey = 'A4';
 let renderToken = 0;
 const previewCache = new Map(); // `${쪽}:${폭px}` → canvas
 
+function readStore(key) {
+  try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; }
+}
+
 function loadOptions() {
-  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; } catch { return { ...DEFAULTS }; }
+  // 예전 저장 형식에 남은 프린터·용지도 이어받는다
+  const saved = readStore(STORE) || OLD_STORES.map(readStore).find(Boolean) || {};
+  const kept = Object.fromEntries(REMEMBER.filter((k) => saved[k] !== undefined).map((k) => [k, saved[k]]));
+  return { ...DEFAULTS, ...kept };
+}
+
+function remember(values) {
+  const cur = readStore(STORE) || {};
+  for (const k of REMEMBER) if (values[k] !== undefined) cur[k] = values[k];
+  localStorage.setItem(STORE, JSON.stringify(cur));
 }
 
 function readOptions() {
@@ -214,13 +230,15 @@ export async function openPrintDialog(p) {
       update();
       if (!pages.length) return;
       const v = readOptions();
-      localStorage.setItem(STORE, JSON.stringify(v));
+      remember(v);
       finish({ ...v, duplex: v.duplex ? v.edge : 'simplex', pages: [...pages] });
     };
     const onChange = (e) => {
       if (e.target.id === 'pd-range-text') setRadio('pd-range', 'custom');
       if (e.target.id === 'pd-slider') previewAt = Number(e.target.value) - 1;
       if (e.target.id === 'pd-custom') setRadio('pd-sizing', 'custom');
+      // 프린터는 고르는 즉시 기억 (취소해도 다음에 이 프린터로)
+      if (e.target.id === 'pd-printer' && e.type === 'change') remember({ printer: e.target.value });
       update();
     };
     const openSetup = () => {
@@ -231,7 +249,7 @@ export async function openPrintDialog(p) {
       sel2.focus();
     };
     const closeSetup = (apply) => {
-      if (apply) paperKey = $('#pd-paper').value;
+      if (apply) { paperKey = $('#pd-paper').value; remember({ paper: paperKey }); }
       $('#pd-setup-panel').hidden = true;
       update();
     };
