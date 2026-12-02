@@ -3,6 +3,7 @@ import * as ops from './pdfops.mjs';
 import { ctx, clamp } from './context.js';
 import { applyIcons, ICONS } from './icons.js';
 import { Pane } from './pane.js';
+import { openPrintDialog } from './print-dialog.js';
 
 // ---------- 상태 줄 ----------
 const statusEl = document.getElementById('status');
@@ -366,14 +367,46 @@ if (new URLSearchParams(location.search).has('selftest')) {
     // 인쇄 (프린터 대신 같은 배치를 PDF 로 출력해 확인)
     const printers = await window.api.printers();
     check('프린터 목록 받기', Array.isArray(printers), true);
-    await L.printWith({ pages: [0, 1, 2, 3], paper: 'A4', fit: true, autoRotate: true, copies: 1, duplex: 'simplex', gray: false, toPdf: 'print-a4-fit.pdf' });
+    await L.printWith({ pages: [0, 1, 2, 3], paper: 'A4', sizing: 'fit', orientation: 'auto', copies: 1, duplex: 'simplex', gray: false, toPdf: 'print-a4-fit.pdf' });
     const p1 = L.lastPrint;
-    check('인쇄(A4·맞춤·자동 회전): 4장 모두 A4', p1 && p1.sizes, [[595, 842], [595, 842], [595, 842], [595, 842]]);
-    check('인쇄: 가로 쪽만 돌려서 배치', p1 && p1.layout.map((x) => x.rotate), [false, true, false, true]);
-    check('인쇄: 용지에 맞춤 → 폭이나 높이가 용지와 같음', p1 && p1.layout.every((x) => Math.abs(x.w - 210) < 0.5 || Math.abs(x.h - 297) < 0.5), true);
-    await L.printWith({ pages: [1], paper: 'B4', fit: false, autoRotate: false, copies: 1, duplex: 'simplex', gray: false, toPdf: 'print-b4-actual.pdf' });
+    check('인쇄(A4·맞추기·자동 방향): 4장 모두 A4', p1 && p1.sizes, [[595, 842], [595, 842], [595, 842], [595, 842]]);
+    check('인쇄: 가로 쪽만 가로 용지로(돌려서 배치)', p1 && p1.layout.map((x) => x.rotate), [false, true, false, true]);
+    check('인쇄: 맞추기 → 폭이나 높이가 용지와 같음', p1 && p1.layout.every((x) => Math.abs(x.w - x.paperW) < 0.5 || Math.abs(x.h - x.paperH) < 0.5), true);
+    await L.printWith({ pages: [1], paper: 'B4', sizing: 'actual', orientation: 'portrait', copies: 1, duplex: 'simplex', gray: false, toPdf: 'print-b4-actual.pdf' });
     const p2 = L.lastPrint;
     check('인쇄(B4·실제 크기): B4 한 장, 배율 1', [p2 && p2.sizes.length, p2 && p2.sizes[0].map((v) => Math.abs(v - (v > 900 ? 1032 : 728.5)) < 1.5), p2 && p2.layout[0].scale], [1, [true, true], 1]);
+    // 인쇄 대화상자 조작: 쪽 지정 2-4, 짝수만, 역순, 양면(짧은 쪽), 가로 방향, 사용자 비율
+    {
+      const dlgEl = document.getElementById('print-dlg');
+      const q = (s) => dlgEl.querySelector(s);
+      const pending = openPrintDialog(L);
+      await wait(300);
+      check('인쇄 창 열림', dlgEl.hidden, false);
+      q('#pd-range-text').value = '2-4';
+      q('#pd-range-text').dispatchEvent(new Event('input', { bubbles: true }));
+      q('#pd-more').open = true;
+      q('#pd-subset').value = 'even';
+      q('#pd-reverse').checked = true;
+      q('#pd-duplex').checked = true;
+      q('input[name="pd-edge"][value="shortEdge"]').checked = true;
+      q('input[name="pd-orient"][value="landscape"]').checked = true;
+      q('#pd-custom').value = '79';
+      q('#pd-custom').dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(300);
+      check('인쇄 창: 미리 보기 비율·용지·쪽 위치', [q('#pd-ratio').textContent, q('#pd-paper-size').textContent, q('#pd-pos').textContent],
+        ['79%', '297.00 x 210.00 mm', '1/2페이지']);
+      q('#pd-range-text').value = '9';
+      q('#pd-range-text').dispatchEvent(new Event('input', { bubbles: true }));
+      check('인쇄 창: 틀린 쪽 지정 → 인쇄 버튼 꺼짐', [q('#pd-ok').disabled, q('#pd-error').textContent !== ''], [true, true]);
+      q('#pd-range-text').value = '2-4';
+      q('#pd-range-text').dispatchEvent(new Event('input', { bubbles: true }));
+      q('#pd-ok').click();
+      const got = await pending;
+      check('인쇄 창: 고른 설정이 그대로 나옴', got && [got.pages, got.duplex, got.orientation, got.sizing, got.custom],
+        [[3, 1], 'shortEdge', 'landscape', 'custom', 79]);
+      localStorage.removeItem('printOptions.v2');
+    }
+
     // 인쇄 결과를 오른쪽 창에 열어 화면으로 확인
     R.dirty = false;
     await R.openPath(p1.saved, { ask: false });

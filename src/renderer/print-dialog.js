@@ -1,24 +1,67 @@
-// 인쇄 대화상자: 프린터·매수·인쇄할 쪽·용지·크기 조정·양면·흑백
+// 인쇄 대화상자 (Acrobat 인쇄 창 배치): 왼쪽 설정, 오른쪽 미리 보기
 import { parsePageRanges } from './pdfops.mjs';
+import { placement, filterPages, MM_PER_PT } from './layout.mjs';
 import { rangesLabel } from './context.js';
 
 export const PAPERS = {
-  A4: { w: 210, h: 297, label: 'A4 (210×297mm)' },
-  B4: { w: 257, h: 364, label: 'B4 (257×364mm)' },
-  A3: { w: 297, h: 420, label: 'A3 (297×420mm)' },
-  B5: { w: 182, h: 257, label: 'B5 (182×257mm)' },
-  Letter: { w: 215.9, h: 279.4, label: 'Letter (8.5×11in)' },
-  Legal: { w: 215.9, h: 355.6, label: 'Legal (8.5×14in)' },
+  A4: { w: 210, h: 297, label: 'A4 (210 × 297 mm)' },
+  B4: { w: 257, h: 364, label: 'B4 (257 × 364 mm)' },
+  A3: { w: 297, h: 420, label: 'A3 (297 × 420 mm)' },
+  B5: { w: 182, h: 257, label: 'B5 (182 × 257 mm)' },
+  Letter: { w: 215.9, h: 279.4, label: 'Letter (8.5 × 11 in)' },
+  Legal: { w: 215.9, h: 355.6, label: 'Legal (8.5 × 14 in)' },
 };
 
-const STORE = 'printOptions';
-const DEFAULTS = { printer: '', copies: 1, paper: 'A4', fit: true, autoRotate: true, duplex: 'simplex', gray: false, showDialog: false };
+const STORE = 'printOptions.v2';
+const DEFAULTS = {
+  printer: '', copies: 1, gray: false, sizing: 'shrink', custom: 100,
+  duplex: false, edge: 'longEdge', orientation: 'auto', paper: 'A4',
+};
+const PREVIEW_BOX = { w: 326, h: 296 }; // 미리 보기 용지가 들어가는 칸(px)
 
 const dlg = document.getElementById('print-dlg');
 const $ = (s) => dlg.querySelector(s);
+const radio = (name) => dlg.querySelector(`input[name="${name}"]:checked`)?.value;
+const setRadio = (name, value) => {
+  const el = dlg.querySelector(`input[name="${name}"][value="${value}"]`);
+  if (el) el.checked = true;
+};
+
+// 라벨이 flex 배치라 글자와 밑줄 글자(<u>)가 따로 떨어져 보이지 않도록, 이어진 글자 조각을 span 하나로 묶는다
+dlg.querySelectorAll('label, summary').forEach((label) => {
+  let run = null;
+  for (const node of [...label.childNodes]) {
+    const isText = node.nodeType === Node.TEXT_NODE || (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'U');
+    if (!isText) { run = null; continue; }
+    if (node.nodeType === Node.TEXT_NODE && !node.textContent.trim() && !run) continue;
+    if (!run) { run = document.createElement('span'); label.insertBefore(run, node); }
+    run.append(node);
+  }
+});
+
+let pane = null;
+let pages = [];
+let previewAt = 0;
+let paperKey = 'A4';
+let renderToken = 0;
+const previewCache = new Map(); // `${쪽}:${폭px}` → canvas
 
 function loadOptions() {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; } catch { return { ...DEFAULTS }; }
+}
+
+function readOptions() {
+  return {
+    printer: $('#pd-printer').value,
+    copies: Math.max(1, Math.min(99, Number($('#pd-copies').value) || 1)),
+    gray: $('#pd-gray').checked,
+    sizing: radio('pd-sizing'),
+    custom: Math.max(1, Math.min(1000, Number($('#pd-custom').value) || 100)),
+    duplex: $('#pd-duplex').checked,
+    edge: radio('pd-edge') || 'longEdge',
+    orientation: radio('pd-orient'),
+    paper: paperKey,
+  };
 }
 
 let printersLoaded = false;
@@ -31,11 +74,11 @@ async function fillPrinters(saved) {
     for (const p of list) {
       const o = document.createElement('option');
       o.value = p.name;
-      o.textContent = p.isDefault ? `${p.displayName} (기본)` : p.displayName;
+      o.textContent = p.displayName;
       o.dataset.default = p.isDefault ? '1' : '';
       sel.append(o);
     }
-    if (!list.length) sel.innerHTML = '<option value="">(프린터 없음)</option>';
+    if (!list.length) sel.innerHTML = '<option value="">(설치된 프린터 없음)</option>';
     printersLoaded = true;
   }
   const opts = [...sel.options];
@@ -43,97 +86,197 @@ async function fillPrinters(saved) {
   if (pick) sel.value = pick.value;
 }
 
-/** 지금 대화상자 값으로 인쇄할 쪽 계산 (틀리면 Error) */
-function pagesFor(pane) {
-  const which = dlg.querySelector('input[name="pd-range"]:checked').value;
-  if (which === 'current') return [pane.current];
-  if (which === 'selected') return pane.selection;
-  if (which === 'custom') return parsePageRanges($('#pd-range-text').value, pane.count);
-  return [...Array(pane.count).keys()];
+/** 지금 설정으로 인쇄할 쪽 (틀리면 Error) */
+function computePages() {
+  const which = radio('pd-range');
+  let base;
+  if (which === 'current') base = [pane.current];
+  else if (which === 'selected') base = pane.selection;
+  else if (which === 'custom') base = parsePageRanges($('#pd-range-text').value, pane.count);
+  else base = [...Array(pane.count).keys()];
+  return filterPages(base, { subset: $('#pd-subset').value, reverse: $('#pd-reverse').checked });
 }
 
-function updateSummary(pane) {
+function update() {
+  const o = readOptions();
+  $('#pd-range-text').disabled = radio('pd-range') !== 'custom';
+  $('#pd-custom').disabled = o.sizing !== 'custom';
+  dlg.querySelectorAll('input[name="pd-edge"]').forEach((r) => { r.disabled = !o.duplex; });
+  $('#pd-props').disabled = !o.printer;
+
   const err = $('#pd-error');
   try {
-    const pages = pagesFor(pane);
-    const copies = Math.max(1, Number($('#pd-copies').value) || 1);
-    $('#pd-summary').textContent = `${pages.length}쪽${copies > 1 ? ` × ${copies}부` : ''} 인쇄`;
-    err.textContent = '';
-    $('#pd-ok').disabled = !pages.length;
+    pages = computePages();
+    err.textContent = pages.length ? '' : '인쇄할 페이지가 없습니다';
   } catch (e) {
+    pages = [];
     err.textContent = e.message;
-    $('#pd-summary').textContent = '';
-    $('#pd-ok').disabled = true;
   }
+  $('#pd-ok').disabled = !pages.length;
+  previewAt = Math.min(previewAt, Math.max(0, pages.length - 1));
+  const slider = $('#pd-slider');
+  slider.max = String(Math.max(1, pages.length));
+  slider.value = String(previewAt + 1);
+  slider.disabled = pages.length < 2;
+  $('#pd-prev').disabled = previewAt <= 0;
+  $('#pd-next').disabled = previewAt >= pages.length - 1;
+  $('#pd-pos').textContent = pages.length ? `${previewAt + 1}/${pages.length}페이지` : '';
+  drawPreview(o);
+}
+
+/** 오른쪽 미리 보기: 용지(검은 테두리) 위에 쪽을 실제 배치대로 */
+async function drawPreview(o) {
+  const sheet = $('#pd-sheet');
+  const box = $('#pd-img');
+  if (!pages.length) {
+    $('#pd-ratio').textContent = '';
+    $('#pd-paper-size').textContent = '';
+    sheet.style.visibility = 'hidden';
+    return;
+  }
+  sheet.style.visibility = 'visible';
+  const i = pages[previewAt];
+  const [wPt, hPt] = pane.sizes[i];
+  const paper = PAPERS[o.paper] || PAPERS.A4;
+  const place = placement([wPt * MM_PER_PT, hPt * MM_PER_PT], paper, o);
+  $('#pd-ratio').textContent = `${Math.round(place.scale * 100)}%`;
+  $('#pd-paper-size').textContent = `${place.paperW.toFixed(2)} x ${place.paperH.toFixed(2)} mm`;
+  const k = Math.min(PREVIEW_BOX.w / place.paperW, PREVIEW_BOX.h / place.paperH); // px/mm
+  sheet.style.width = `${Math.round(place.paperW * k)}px`;
+  sheet.style.height = `${Math.round(place.paperH * k)}px`;
+  const wPx = Math.max(1, Math.round(place.w * k));
+  const hPx = Math.max(1, Math.round(place.h * k));
+  box.style.width = `${wPx}px`;
+  box.style.height = `${hPx}px`;
+  box.style.filter = o.gray ? 'grayscale(1)' : '';
+
+  const key = `${i}:${wPx}`;
+  let canvas = previewCache.get(key);
+  if (!canvas) {
+    const token = ++renderToken;
+    const page = await pane.pdf.getPage(i + 1);
+    if (token !== renderToken) return;
+    const dpr = window.devicePixelRatio || 1;
+    const viewport = page.getViewport({ scale: (wPx * dpr) / wPt });
+    canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    if (token !== renderToken) return;
+    previewCache.set(key, canvas);
+  }
+  box.replaceChildren(canvas);
 }
 
 /** 대화상자를 열고, [인쇄] 를 누르면 인쇄 설정을, 취소하면 null 을 돌려준다 */
-export async function openPrintDialog(pane) {
+export async function openPrintDialog(p) {
+  pane = p;
+  previewCache.clear();
+  previewAt = 0;
   const o = loadOptions();
   await fillPrinters(o.printer);
   $('#pd-copies').value = o.copies;
-  $('#pd-paper').value = PAPERS[o.paper] ? o.paper : 'A4';
-  dlg.querySelector(`input[name="pd-fit"][value="${o.fit ? 'fit' : 'actual'}"]`).checked = true;
-  $('#pd-autorotate').checked = o.autoRotate;
-  $('#pd-duplex').value = o.duplex;
   $('#pd-gray').checked = o.gray;
-  $('#pd-showdialog').checked = o.showDialog;
+  setRadio('pd-sizing', o.sizing);
+  $('#pd-custom').value = o.custom;
+  $('#pd-duplex').checked = o.duplex;
+  setRadio('pd-edge', o.edge);
+  setRadio('pd-orient', o.orientation);
+  paperKey = PAPERS[o.paper] ? o.paper : 'A4';
+  $('#pd-subset').value = 'all';
+  $('#pd-reverse').checked = false;
+  $('#pd-more').open = false;
+  $('#pd-doc').textContent = p.label;
 
-  // 인쇄할 쪽: 축소판에서 고른 쪽이 있으면 그것을 기본으로
-  const sel = pane.selection;
-  const selRadio = dlg.querySelector('input[name="pd-range"][value="selected"]');
-  selRadio.disabled = !sel.length;
-  $('#pd-selected-label').textContent = sel.length ? `선택한 쪽 (${rangesLabel(sel)})` : '선택한 쪽';
-  $('#pd-current-label').textContent = `현재 쪽 (${pane.current + 1})`;
-  $('#pd-all-label').textContent = `모두 (${pane.count}쪽)`;
-  dlg.querySelector(`input[name="pd-range"][value="${sel.length > 1 ? 'selected' : 'all'}"]`).checked = true;
-  $('#pd-range-text').value = '';
-  $('#pd-doc').textContent = pane.label;
-  updateSummary(pane);
+  // 인쇄할 페이지: 축소판에서 여러 쪽을 골라 두었으면 그것을 기본으로
+  const sel = p.selection;
+  $('#pd-sel-row').hidden = !sel.length;
+  $('#pd-sel-label').textContent = `선택한 페이지 (${rangesLabel(sel)})`;
+  $('#pd-range-text').value = p.count > 1 ? `1 - ${p.count}` : '1';
+  setRadio('pd-range', sel.length > 1 ? 'selected' : 'all');
+  $('#pd-setup-panel').hidden = true;
+  update();
 
   dlg.hidden = false;
   $('#pd-ok').focus();
 
   return new Promise((resolve) => {
-    const onInput = (e) => {
-      if (e.target.id === 'pd-range-text') dlg.querySelector('input[name="pd-range"][value="custom"]').checked = true;
-      updateSummary(pane);
-    };
     const finish = (value) => {
       dlg.hidden = true;
-      dlg.removeEventListener('input', onInput);
-      dlg.removeEventListener('change', onInput);
-      dlg.removeEventListener('keydown', onKey);
-      $('#pd-ok').onclick = null;
-      $('#pd-cancel').onclick = null;
+      dlg.removeEventListener('input', onChange);
+      dlg.removeEventListener('change', onChange);
+      dlg.removeEventListener('keydown', onKey, true);
+      dlg.removeEventListener('click', onClick);
+      pane = null;
       resolve(value);
     };
     const ok = () => {
-      let pages;
-      try { pages = pagesFor(pane); } catch (e) { $('#pd-error').textContent = e.message; return; }
+      update();
       if (!pages.length) return;
-      const v = {
-        printer: $('#pd-printer').value,
-        copies: Math.max(1, Math.min(99, Number($('#pd-copies').value) || 1)),
-        paper: $('#pd-paper').value,
-        fit: dlg.querySelector('input[name="pd-fit"]:checked').value === 'fit',
-        autoRotate: $('#pd-autorotate').checked,
-        duplex: $('#pd-duplex').value,
-        gray: $('#pd-gray').checked,
-        showDialog: $('#pd-showdialog').checked,
-      };
+      const v = readOptions();
       localStorage.setItem(STORE, JSON.stringify(v));
-      finish({ ...v, pages });
+      finish({ ...v, duplex: v.duplex ? v.edge : 'simplex', pages: [...pages] });
+    };
+    const onChange = (e) => {
+      if (e.target.id === 'pd-range-text') setRadio('pd-range', 'custom');
+      if (e.target.id === 'pd-slider') previewAt = Number(e.target.value) - 1;
+      if (e.target.id === 'pd-custom') setRadio('pd-sizing', 'custom');
+      update();
+    };
+    const openSetup = () => {
+      const sel2 = $('#pd-paper');
+      sel2.innerHTML = Object.entries(PAPERS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
+      sel2.value = paperKey;
+      $('#pd-setup-panel').hidden = false;
+      sel2.focus();
+    };
+    const closeSetup = (apply) => {
+      if (apply) paperKey = $('#pd-paper').value;
+      $('#pd-setup-panel').hidden = true;
+      update();
+    };
+    const onClick = (e) => {
+      const id = e.target.closest('button')?.id;
+      if (id === 'pd-ok') ok();
+      else if (id === 'pd-cancel' || id === 'pd-x') finish(null);
+      else if (id === 'pd-prev') { previewAt = Math.max(0, previewAt - 1); update(); }
+      else if (id === 'pd-next') { previewAt = Math.min(pages.length - 1, previewAt + 1); update(); }
+      else if (id === 'pd-setup') openSetup();
+      else if (id === 'pd-setup-ok') closeSetup(true);
+      else if (id === 'pd-setup-cancel') closeSetup(false);
+      else if (id === 'pd-props') window.api.printerProps($('#pd-printer').value);
+    };
+    // Alt+밑줄 글자 (Acrobat 과 같은 글자)
+    const ALT = {
+      n: () => $('#pd-printer').focus(),
+      c: () => $('#pd-copies').focus(),
+      y: () => { $('#pd-gray').checked = !$('#pd-gray').checked; },
+      a: () => setRadio('pd-range', 'all'),
+      u: () => setRadio('pd-range', 'current'),
+      g: () => { setRadio('pd-range', 'custom'); update(); $('#pd-range-text').focus(); },
+      f: () => setRadio('pd-sizing', 'fit'),
+      b: () => { $('#pd-duplex').checked = !$('#pd-duplex').checked; },
+      l: () => { if ($('#pd-duplex').checked) setRadio('pd-edge', 'longEdge'); },
+      r: () => setRadio('pd-orient', 'auto'),
+      s: () => openSetup(),
+      p: () => { if ($('#pd-printer').value) window.api.printerProps($('#pd-printer').value); },
     };
     const onKey = (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); finish(null); }
-      else if (e.key === 'Enter' && e.target.tagName !== 'SELECT') { e.preventDefault(); ok(); }
+      const setupOpen = !$('#pd-setup-panel').hidden;
+      if (e.key === 'Escape') { e.preventDefault(); if (setupOpen) closeSetup(false); else finish(null); }
+      else if (e.key === 'Enter' && e.target.tagName !== 'SELECT' && e.target.tagName !== 'SUMMARY' && e.target.tagName !== 'BUTTON') {
+        e.preventDefault();
+        if (setupOpen) closeSetup(true); else ok();
+      } else if (e.altKey && !setupOpen && ALT[e.key.toLowerCase()]) {
+        e.preventDefault();
+        ALT[e.key.toLowerCase()]();
+        update();
+      }
       e.stopPropagation();
     };
-    dlg.addEventListener('input', onInput);
-    dlg.addEventListener('change', onInput);
-    dlg.addEventListener('keydown', onKey);
-    $('#pd-ok').onclick = ok;
-    $('#pd-cancel').onclick = () => finish(null);
+    dlg.addEventListener('input', onChange);
+    dlg.addEventListener('change', onChange);
+    dlg.addEventListener('keydown', onKey, true);
+    dlg.addEventListener('click', onClick);
   });
 }

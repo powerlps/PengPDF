@@ -201,7 +201,7 @@ ipcMain.handle('print:printers', async (e) => {
 
 /**
  * 인쇄: 숨은 창에서 쪽을 그림으로 배치한 뒤 프린터로 보낸다.
- * job: { bytes, pages, paper:{w,h}(mm), fit, autoRotate, printer, copies, duplex, color, showDialog }
+ * job: { bytes, pages, paper:{w,h}(mm), sizing, custom, orientation, printer, copies, duplex, color, showDialog }
  * (자체 점검에서만 toPdf 로 PDF 파일로 출력해 배치를 확인한다)
  */
 ipcMain.handle('print:run', async (e, job) => {
@@ -221,7 +221,7 @@ ipcMain.handle('print:run', async (e, job) => {
   const id = pw.webContents.id;
   const ready = new Promise((resolve) => {
     printJobs.set(id, {
-      job: { bytes: job.bytes, pages: job.pages, paper: job.paper, fit: job.fit, autoRotate: job.autoRotate },
+      job: { bytes: job.bytes, pages: job.pages, paper: job.paper, sizing: job.sizing, custom: job.custom, orientation: job.orientation },
       requester,
       onReady: resolve,
     });
@@ -254,7 +254,11 @@ ipcMain.handle('print:run', async (e, job) => {
       color: job.color !== false,
       duplexMode: job.duplex || 'simplex',
       margins: { marginType: 'none' },
-      pageSize: { width: Math.round(job.paper.w * 1000), height: Math.round(job.paper.h * 1000) }, // 마이크론
+      // 마이크론, 늘 세로 (가로로 쓰는 쪽은 그림을 돌려 넣었다)
+      pageSize: {
+        width: Math.round(Math.min(job.paper.w, job.paper.h) * 1000),
+        height: Math.round(Math.max(job.paper.w, job.paper.h) * 1000),
+      },
     };
     const res = await new Promise((resolve) => {
       pw.webContents.print(options, (success, failureReason) => resolve({ ok: success, reason: failureReason }));
@@ -264,6 +268,16 @@ ipcMain.handle('print:run', async (e, job) => {
     printJobs.delete(id);
     if (!pw.isDestroyed()) pw.destroy();
   }
+});
+
+/** [속성]: Windows 프린터 기본 설정 창 (여기서 바꾼 설정이 이후 인쇄에 쓰인다) */
+ipcMain.handle('print:printer-props', async (e, name) => {
+  if (process.platform !== 'win32') return false;
+  const known = (await e.sender.getPrintersAsync()).some((p) => p.name === name);
+  if (!known) return false; // 목록에 있는 프린터 이름만 넘긴다
+  const { spawn } = require('node:child_process');
+  spawn('rundll32.exe', ['printui.dll,PrintUIEntry', '/e', '/n', name], { detached: true, stdio: 'ignore' }).unref();
+  return true;
 });
 
 ipcMain.handle('print:get-job', (e) => {

@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('api', {
   detectOrientation: (png) => ipcRenderer.invoke('osd:detect', png),
   printers: () => ipcRenderer.invoke('print:printers'),
   print: (job) => ipcRenderer.invoke('print:run', job),
+  printerProps: (name) => ipcRenderer.invoke('print:printer-props', name),
   onPrintProgress: (cb) => ipcRenderer.on('print:progress', (_e, done, total) => cb(done, total)),
   // 탐색기에서 끌어온 파일의 실제 경로
   pathForFile: (file) => webUtils.getPathForFile(file),

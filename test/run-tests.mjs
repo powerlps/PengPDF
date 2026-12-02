@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PDFDocument } from 'pdf-lib';
 import * as ops from '../src/renderer/pdfops.mjs';
+import { placement, filterPages } from '../src/renderer/layout.mjs';
 
 const fx = (n) => new Uint8Array(readFileSync(new URL(`./fixtures/${n}`, import.meta.url)));
 // labeled-a: 폭 400,410,...  labeled-b: 폭 405,415,...  → 폭으로 쪽 이름을 되찾는다
@@ -94,6 +95,31 @@ const tests = {
     for (const bad of ['', '0', '11', '5-3', 'a', '1-2-3', '-']) {
       assert.throws(() => ops.parsePageRanges(bad, 10), Error, bad);
     }
+  },
+  async 'placement: 가로/세로 자동 → 가로 쪽은 가로 용지, 맞추기'() {
+    const A4 = { w: 210, h: 297 };
+    const land = placement([297, 210], A4, { sizing: 'fit', orientation: 'auto' });
+    assert.deepEqual([land.rotate, land.paperW, land.paperH, land.scale], [true, 297, 210, 1]);
+    const port = placement([105, 148.5], A4, { sizing: 'fit', orientation: 'auto' });
+    assert.deepEqual([port.rotate, port.scale], [false, 2]);
+  },
+  async 'placement: 세로 방향 고정이면 가로 쪽은 줄여서 세로 용지에'() {
+    const r = placement([297, 210], { w: 210, h: 297 }, { sizing: 'fit', orientation: 'portrait' });
+    assert.equal(r.rotate, false);
+    assert.ok(Math.abs(r.scale - 210 / 297) < 1e-9);
+  },
+  async 'placement: 큰 페이지 축소 / 실제 크기 / 사용자 비율'() {
+    const A4 = { w: 210, h: 297 };
+    assert.ok(Math.abs(placement([257, 364], A4, { sizing: 'shrink' }).scale - Math.min(210 / 257, 297 / 364)) < 1e-9); // B4 → A4 축소
+    assert.equal(placement([100, 100], A4, { sizing: 'shrink' }).scale, 1); // 작은 쪽은 그대로
+    assert.equal(placement([257, 364], A4, { sizing: 'actual' }).scale, 1);
+    assert.equal(placement([210, 297], A4, { sizing: 'custom', custom: 79 }).scale, 0.79);
+  },
+  async 'filterPages: 홀수/짝수/역순 (쪽 번호 기준)'() {
+    const all = [0, 1, 2, 3, 4];
+    assert.deepEqual(filterPages(all, { subset: 'odd' }), [0, 2, 4]);
+    assert.deepEqual(filterPages(all, { subset: 'even', reverse: true }), [3, 1]);
+    assert.deepEqual(filterPages([4, 1], {}), [4, 1]);
   },
 };
 
