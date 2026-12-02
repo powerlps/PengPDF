@@ -299,6 +299,11 @@ if (new URLSearchParams(location.search).has('selftest')) {
       check('한 페이지 보기: 쪽 아래 절반에 놓기 → 그 뒤', L.main.insertIndexAt(r.left + 10, r.top + r.height * 0.8), 2);
       check('한 페이지 보기: 쪽 위 절반에 놓기 → 그 앞', L.main.insertIndexAt(r.left + 10, r.top + r.height * 0.2), 1);
     }
+    const fits = (p) => {
+      const m = p.main.el;
+      return { scrollY: m.scrollHeight - m.clientHeight, scrollX: m.scrollWidth - m.clientWidth, scrollbar: m.offsetWidth - m.clientWidth };
+    };
+    check('한 페이지 + 쪽 맞춤 → 스크롤 여지·스크롤바 없음', fits(L), { scrollY: 0, scrollX: 0, scrollbar: 0 });
     L.setViewMode('continuous');
     check('연속 스크롤로 되돌리면 모든 쪽 보임', shownMain().length, 5);
     L.setZoom('width');
@@ -328,6 +333,21 @@ if (new URLSearchParams(location.search).has('selftest')) {
     await L.openPath(fx('rotated-scan.pdf'), { ask: false });
     await L.autoRotate();
     check('자동 회전 결과(/Rotate)', await ops.getRotations(L.bytes), [0, 90, 180, 270]);
+    // 세로·가로 쪽이 섞인 문서: 한 페이지 + 쪽 맞춤에서 쪽을 넘겨도 늘 꼭 맞아야 함
+    L.setViewMode('single');
+    L.setZoom('page');
+    const fitLog = [];
+    for (let i = 0; i < 4; i++) { L.goTo(i); fitLog.push(fits(L)); }
+    check('가로·세로 섞인 문서: 쪽마다 꼭 맞음', fitLog.every((f) => f.scrollY <= 0 && f.scrollX <= 0 && f.scrollbar === 0), true);
+    const sheetBox = (i) => L.main.items[i].querySelector('.sheet').getBoundingClientRect();
+    L.goTo(1);
+    const land = sheetBox(1);
+    L.goTo(0);
+    const port = sheetBox(0);
+    const mr = L.main.el.getBoundingClientRect();
+    check('쪽이 창 안에 다 들어옴(세로·가로 쪽)', [port.bottom <= mr.bottom, land.right <= mr.right], [true, true]);
+    L.setViewMode('continuous');
+    L.setZoom('width');
     L.setSelection([1]);
     L.goTo(1, { instant: true });
     R.setZoom('page');

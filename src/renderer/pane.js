@@ -71,7 +71,7 @@ export class Pane {
     this.current = 0;
     this.zoomMode = 'width'; // 'width' | 'page' | 'custom'
     this.viewMode = localStorage.getItem(`view-${side}`) === 'single' ? 'single' : 'continuous'; // 한 페이지 | 연속 스크롤
-    root.classList.toggle('single-page', this.viewMode === 'single');
+    this.applyModeClasses();
     this.zoom = 1;
     this.history = [];
 
@@ -103,17 +103,26 @@ export class Pane {
     return this.zoom * PX_PER_PT;
   }
 
+  /** 보기 방식에 따른 화면 꾸밈: 한 페이지 보기 + 쪽 맞춤이면 스크롤바 없음 */
+  applyModeClasses() {
+    const single = this.viewMode === 'single';
+    this.root.classList.toggle('single-page', single);
+    this.root.classList.toggle('fit-one-page', single && this.zoomMode === 'page');
+  }
+
   computeZoom() {
     if (!this.count || this.zoomMode === 'custom') return;
     const el = this.main.el;
-    const maxW = Math.max(...this.sizes.map((s) => s[0]));
-    const fitW = (el.clientWidth - 52) / (maxW * PX_PER_PT);
-    if (this.zoomMode === 'width') this.zoom = fitW;
-    else {
-      // 높이는 현재 쪽에 맞추고, 폭은 가장 넓은 쪽도 넘치지 않게
-      const h = (this.sizes[this.current] || this.sizes[0])[1];
-      this.zoom = Math.min(fitW, (el.clientHeight - 30) / (h * PX_PER_PT));
-    }
+    const cs = getComputedStyle(el);
+    // 본문의 실제 여백과 쪽 그림자(약 6px)를 빼야 정확히 맞는다
+    const SHADOW = 8;
+    const availW = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - SHADOW;
+    const availH = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - SHADOW;
+    const [curW, curH] = this.sizes[this.current] || this.sizes[0];
+    // 연속 보기는 가장 넓은 쪽도 넘치지 않게, 한 페이지 보기는 보이는 쪽에만 맞춘다
+    const w = this.viewMode === 'single' ? curW : Math.max(...this.sizes.map((s) => s[0]));
+    const fitW = availW / (w * PX_PER_PT);
+    this.zoom = this.zoomMode === 'width' ? fitW : Math.min(fitW, availH / (curH * PX_PER_PT));
     this.zoom = clamp(this.zoom, ZOOM_STEPS[0], ZOOM_STEPS[ZOOM_STEPS.length - 1]);
   }
 
@@ -122,6 +131,7 @@ export class Pane {
     const keep = this.current;
     this.zoomMode = mode;
     if (mode === 'custom') this.zoom = clamp(value, ZOOM_STEPS[0], ZOOM_STEPS[ZOOM_STEPS.length - 1]);
+    this.applyModeClasses(); // 스크롤바 유무가 폭을 바꾸므로 계산 전에
     this.computeZoom();
     this.main.layout();
     this.goTo(keep, { instant: true });
@@ -211,15 +221,24 @@ export class Pane {
     const keep = this.current;
     this.viewMode = mode;
     localStorage.setItem(`view-${this.side}`, mode);
-    this.root.classList.toggle('single-page', mode === 'single');
+    this.applyModeClasses();
     this.paintCurrent();
-    this.goTo(keep, { instant: true });
+    if (this.count && this.zoomMode !== 'custom') this.setZoom(this.zoomMode);
+    else this.goTo(keep, { instant: true });
     this.refresh();
   }
 
   setCurrent(i) {
     if (this.current === i && this.pagenoEl.value === `${i + 1}`) return;
+    const prev = this.sizes[this.current];
+    const next = this.sizes[i];
     this.current = i;
+    // 한 페이지 보기에서 맞춤 배율이면, 크기가 다른 쪽으로 넘어갈 때 다시 맞춘다
+    if (this.viewMode === 'single' && this.zoomMode !== 'custom' && prev && next
+        && (prev[0] !== next[0] || prev[1] !== next[1])) {
+      this.computeZoom();
+      this.main.layout();
+    }
     this.paintCurrent();
     this.refresh();
   }

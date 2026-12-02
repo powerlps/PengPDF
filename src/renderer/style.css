@@ -117,7 +117,9 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
 }
 .pg-main { flex: none; }
 .pane.single-page .pg-main:not(.current) { display: none; }
-.pane.single-page .main { justify-content: safe center; }
+.pane.single-page .main { justify-content: safe center; padding: 10px 20px; }
+/* 한 페이지 보기 + 쪽 맞춤: 쪽이 창에 꼭 맞으므로 스크롤바를 없앤다 → 휠 한 번에 바로 쪽 넘김 */
+.pane.fit-one-page .main { overflow: hidden; }
 .pg-main .sheet { background: #fff; box-shadow: 0 0 0 1px #6f6f6f, 2px 3px 6px rgba(0,0,0,.35); }
 .empty {
   margin: auto; padding: 28px 36px; text-align: center; line-height: 1.9; color: #f2f2f2; font-size: 13px;
