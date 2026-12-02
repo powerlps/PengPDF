@@ -33,7 +33,7 @@
     <section class="pane" data-side="right"></section>
   </main>
 
-  <footer id="statusbar"><span id="status">PDF 를 열거나 창에 끌어다 놓으세요.</span><span id="hint">축소판: 클릭·Ctrl·Shift 선택, 끌어서 이동/복사, 오른쪽 클릭 메뉴 · PgUp/PgDn 쪽 이동 · Ctrl+휠 확대/축소</span></footer>
+  <footer id="statusbar"><span id="status">PDF 를 열거나 창에 끌어다 놓으세요.</span><span id="hint">축소판: 클릭·Ctrl·Shift 선택, 끌어서 이동/복사, 오른쪽 클릭 메뉴 · PgUp/PgDn·←/→ 쪽 이동 · Ctrl+휠 확대/축소</span></footer>
 
   <div id="menu" class="menu" hidden></div>
 
@@ -52,6 +52,9 @@
       <span class="sep"></span>
       <button data-act="fitWidth" data-icon="fitWidth" title="폭 맞춤"></button>
       <button data-act="fitPage" data-icon="fitPage" title="쪽 맞춤"></button>
+      <span class="sep"></span>
+      <button data-act="viewSingle" data-icon="viewSingle" title="한 페이지씩 보기 (휠·PgDn 으로 쪽 넘김)"></button>
+      <button data-act="viewContinuous" data-icon="viewContinuous" title="연속 스크롤 (쪽을 이어서 보기)"></button>
       <button data-act="close" data-icon="close" class="close" title="문서 닫기"></button>
     </div>
     <div class="body">

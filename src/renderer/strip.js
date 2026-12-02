@@ -82,33 +82,42 @@ export class Strip {
     if (gen === this.gen) el.querySelector('.sheet').replaceChildren(canvas);
   }
 
+  /** 보이는 쪽만 [사각형, 쪽 번호] 로 (한 페이지 보기에서는 현재 쪽 하나) */
+  shown(selector = null) {
+    return this.items
+      .map((el, i) => [(selector ? el.querySelector(selector) : el).getBoundingClientRect(), i])
+      .filter(([r]) => r.width > 0 && r.height > 0);
+  }
+
   /** 화면 좌표 → 끼워 넣을 위치(0..count) */
   insertIndexAt(x, y) {
-    const rects = this.items.map((el) => el.getBoundingClientRect());
-    if (!rects.length) return 0;
+    const list = this.shown();
+    if (!list.length) return this.items.length ? this.pane.current : 0;
     const sameRow = (a, b) => Math.abs(a.top - b.top) < 2;
-    if (rects.length < 2 || !sameRow(rects[0], rects[1])) {
-      const i = rects.findIndex((r) => y < r.top + r.height / 2);
-      return i < 0 ? rects.length : i;
+    if (list.length < 2 || !sameRow(list[0][0], list[1][0])) {
+      const hit = list.find(([r]) => y < r.top + r.height / 2);
+      return hit ? hit[1] : list[list.length - 1][1] + 1;
     }
     // 격자: 마우스가 있는 줄을 찾고, 그 줄 안에서 좌우로 판단
-    let rowTop = rects[0].top;
-    for (const r of rects) if (r.top <= y) rowTop = r.top;
-    const row = rects.map((r, i) => [r, i]).filter(([r]) => Math.abs(r.top - rowTop) < 2);
+    let rowTop = list[0][0].top;
+    for (const [r] of list) if (r.top <= y) rowTop = r.top;
+    const row = list.filter(([r]) => Math.abs(r.top - rowTop) < 2);
     const hit = row.find(([r]) => x < r.left + r.width / 2);
     return hit ? hit[1] : row[row.length - 1][1] + 1;
   }
 
   showDropMark(idx) {
     const m = this.dropMark;
-    if (!this.items.length) { m.style.display = 'none'; return; }
+    const list = this.shown('.sheet');
+    if (!list.length) { m.style.display = 'none'; return; }
     const cr = this.el.getBoundingClientRect();
     const ox = this.el.scrollLeft - cr.left;
     const oy = this.el.scrollTop - cr.top;
-    const rects = this.items.map((el) => el.querySelector('.sheet').getBoundingClientRect());
-    const oneColumn = rects.length < 2 || Math.abs(rects[0].top - rects[1].top) >= 2;
-    const after = idx >= rects.length;
-    const ref = rects[Math.min(idx, rects.length - 1)];
+    const oneColumn = list.length < 2 || Math.abs(list[0][0].top - list[1][0].top) >= 2;
+    // idx 쪽이 보이면 그 앞, 아니면 보이는 마지막 쪽 뒤
+    const k = list.findIndex(([, i]) => i === idx);
+    const after = k < 0;
+    const ref = (after ? list[list.length - 1] : list[k])[0];
     const gap = this.kind === 'main' ? 8 : 6;
     if (oneColumn) {
       const w = Math.max(ref.width, 60);

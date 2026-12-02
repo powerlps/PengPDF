@@ -162,8 +162,8 @@ document.addEventListener('keydown', (e) => {
   else if (e.ctrlKey && key === 'a') { e.preventDefault(); p.setSelection([...Array(p.count).keys()]); }
   else if (key === 'delete' && p.targets.length) { e.preventDefault(); p.remove(); }
   else if (key === 'escape') { hideMenu(); p.setSelection([]); }
-  else if (key === 'pagedown') { e.preventDefault(); p.goTo(p.current + 1); }
-  else if (key === 'pageup') { e.preventDefault(); p.goTo(p.current - 1); }
+  else if (key === 'pagedown' || key === 'arrowright') { e.preventDefault(); p.goTo(p.current + 1); }
+  else if (key === 'pageup' || key === 'arrowleft') { e.preventDefault(); p.goTo(p.current - 1, { atEnd: false }); }
   else if (key === 'home' && e.ctrlKey) { e.preventDefault(); p.goTo(0); }
   else if (key === 'end' && e.ctrlKey) { e.preventDefault(); p.goTo(p.count - 1); }
 });
@@ -215,8 +215,11 @@ if (new URLSearchParams(location.search).has('selftest')) {
     L.dirty = false;
     await L.closeDoc();
     ctx.setActive(R);
+    R.setViewMode('single');
+    R.setZoom('page');
+    R.goTo(1);
     R.setSelection([0, 1]);
-    const r = R.thumbs.items[1].getBoundingClientRect();
+    const r = R.thumbs.items[0].getBoundingClientRect();
     R.thumbMenu(r.left + 40, r.top + 30);
     await wait(800);
     return true;
@@ -230,7 +233,10 @@ if (new URLSearchParams(location.search).has('selftest')) {
     // labeled-a 는 폭 400,410,…  labeled-b 는 405,415,… → 폭으로 쪽 이름 확인
     const names = (p) => p.sizes.map(([w]) => (Math.round(w) % 10 === 5 ? 'B' : 'A') + (Math.floor((Math.round(w) - 400) / 10) + 1));
     const checks = [];
-    const check = (label, actual, expected) => checks.push({ label, ok: JSON.stringify(actual) === JSON.stringify(expected), actual, expected });
+    const check = (label, actual, expected) => {
+      checks.push({ label, ok: JSON.stringify(actual) === JSON.stringify(expected), actual, expected });
+      console.log(`[점검] ${label}`);
+    };
 
     await R.openPath(fx('labeled-b.pdf'));
     await L.openPath(fx('labeled-a.pdf'));
@@ -261,6 +267,30 @@ if (new URLSearchParams(location.search).has('selftest')) {
     check('선택 없이 회전 → 현재 쪽만', await ops.getRotations(L.bytes), [0, 0, 90, 0, 0]);
     check('회전 후에도 현재 쪽 유지', L.current, 2);
     await L.undo();
+
+    // 한 페이지 보기
+    L.setViewMode('single');
+    L.setZoom('page');
+    L.goTo(1);
+    await wait(300);
+    const shownMain = () => L.main.items.map((el, i) => [el.offsetHeight, i]).filter(([h]) => h > 0).map(([, i]) => i);
+    check('한 페이지 보기 → 현재 쪽만 보임', shownMain(), [1]);
+    const wheel = (dy) => L.main.el.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, bubbles: true, cancelable: true }));
+    wheel(120);
+    check('휠 아래(쪽 끝) → 다음 쪽', [L.current, shownMain()], [2, [2]]);
+    wheel(120);
+    check('휠 연타는 한 쪽만 넘김', L.current, 2);
+    await wait(400);
+    wheel(-120);
+    check('휠 위(쪽 처음) → 이전 쪽', L.current, 1);
+    {
+      const r = L.main.items[1].getBoundingClientRect();
+      check('한 페이지 보기: 쪽 아래 절반에 놓기 → 그 뒤', L.main.insertIndexAt(r.left + 10, r.top + r.height * 0.8), 2);
+      check('한 페이지 보기: 쪽 위 절반에 놓기 → 그 앞', L.main.insertIndexAt(r.left + 10, r.top + r.height * 0.2), 1);
+    }
+    L.setViewMode('continuous');
+    check('연속 스크롤로 되돌리면 모든 쪽 보임', shownMain().length, 5);
+    L.setZoom('width');
 
     // 빈 창으로 보내기
     R.dirty = false; // 확인 창을 띄우지 않도록

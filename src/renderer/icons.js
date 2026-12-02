@@ -22,6 +22,8 @@ export const ICONS = {
   zoomIn: svg(`<circle cx="10" cy="10" r="8.5" fill="#8d97a5" stroke="#6b7480"/><path d="M5.5 10h9M10 5.5v9" stroke="#fff" stroke-width="2.4"/>`),
   fitWidth: svg(`<rect x="4.5" y="1.5" width="11" height="17" fill="#fff" stroke="#6f7c8e"/><path d="M2 10h16" stroke="#3d6db3" stroke-width="1.6"/><path d="M1 10l3-2.5v5zM19 10l-3-2.5v5z" fill="#3d6db3"/>`),
   fitPage: svg(`<rect x="4.5" y="2.5" width="11" height="15" fill="#fff" stroke="#6f7c8e"/><path d="M2 6V2h4M14 2h4v4M18 14v4h-4M6 18H2v-4" fill="none" stroke="#3d6db3" stroke-width="1.6"/>`),
+  viewSingle: svg(`<rect x="4.5" y="2.5" width="11" height="15" fill="#fff" stroke="#6f7c8e"/><path d="M7 6h6M7 8.5h6M7 11h6M7 13.5h4" stroke="#3d6db3"/>`),
+  viewContinuous: svg(`<rect x="4.5" y="0.5" width="11" height="8" fill="#fff" stroke="#6f7c8e"/><rect x="4.5" y="11.5" width="11" height="8" fill="#fff" stroke="#6f7c8e"/><path d="M7 3h6M7 5.5h6M7 14h6M7 16.5h6" stroke="#3d6db3"/><path d="M18 4v12" stroke="#2d8a2d" stroke-width="1.4"/><path d="M18 18l-2-3h4z" fill="#2d8a2d"/>`),
   thumbs: svg(`<rect x="1.5" y="2.5" width="17" height="15" fill="#fff" stroke="#6f7c8e"/><rect x="1.5" y="2.5" width="6" height="15" fill="#dfe8f5" stroke="#6f7c8e"/><rect x="3" y="4.5" width="3" height="4" fill="#9aa9bd"/><rect x="3" y="11" width="3" height="4" fill="#9aa9bd"/>`),
   close: svg(`<path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="#7a828d" stroke-width="1.8"/>`),
   selectAll: svg(`<rect x="2.5" y="2.5" width="15" height="15" fill="none" stroke="#3d6db3" stroke-dasharray="2 1.5"/><path d="M6 10l3 3 5-6" fill="none" stroke="#2d8a2d" stroke-width="2"/>`),

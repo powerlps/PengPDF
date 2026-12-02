@@ -70,6 +70,8 @@ export class Pane {
     this.anchor = null;
     this.current = 0;
     this.zoomMode = 'width'; // 'width' | 'page' | 'custom'
+    this.viewMode = localStorage.getItem(`view-${side}`) === 'single' ? 'single' : 'continuous'; // 한 페이지 | 연속 스크롤
+    root.classList.toggle('single-page', this.viewMode === 'single');
     this.zoom = 1;
     this.history = [];
 
@@ -190,12 +192,29 @@ export class Pane {
   }
 
   // ---------- 현재 쪽 / 이동 ----------
-  goTo(i, { instant = false } = {}) {
+  /** atEnd: 한 페이지 보기에서 앞 쪽으로 넘어갈 때 그 쪽의 아래 끝부터 보이기 */
+  goTo(i, { instant = false, atEnd = false } = {}) {
     if (!this.count) return;
     i = clamp(i, 0, this.count - 1);
+    if (this.viewMode === 'single') {
+      this.setCurrent(i);
+      this.main.el.scrollTop = atEnd ? this.main.el.scrollHeight : 0;
+      return;
+    }
     const el = this.main.items[i];
     this.main.el.scrollTo({ top: el.offsetTop - 10, behavior: instant ? 'instant' : 'auto' });
     this.setCurrent(i);
+  }
+
+  setViewMode(mode) {
+    if (mode === this.viewMode) return;
+    const keep = this.current;
+    this.viewMode = mode;
+    localStorage.setItem(`view-${this.side}`, mode);
+    this.root.classList.toggle('single-page', mode === 'single');
+    this.paintCurrent();
+    this.goTo(keep, { instant: true });
+    this.refresh();
   }
 
   setCurrent(i) {
@@ -208,7 +227,7 @@ export class Pane {
   /** 본문 스크롤 위치로 현재 쪽 판단 */
   trackCurrent() {
     const items = this.main.items;
-    if (!items.length) return;
+    if (!items.length || this.viewMode === 'single') return;
     const line = this.main.el.scrollTop + this.main.el.clientHeight * 0.35;
     let i = items.findIndex((el) => el.offsetTop + el.offsetHeight > line);
     if (i < 0) i = items.length - 1;
@@ -217,6 +236,7 @@ export class Pane {
 
   paintCurrent() {
     this.thumbs.items.forEach((el, i) => el.classList.toggle('current', i === this.current));
+    this.main.items.forEach((el, i) => el.classList.toggle('current', i === this.current));
     const el = this.thumbs.items[this.current];
     if (el) {
       const box = this.thumbs.el;
@@ -292,12 +312,17 @@ export class Pane {
     ['prev'].forEach((k) => off(k, !n || this.current <= 0));
     off('next', !n || this.current >= n - 1);
     ['zoomIn', 'zoomOut', 'fitWidth', 'fitPage'].forEach((k) => off(k, !n));
+    // (보기 방식 버튼은 아래에서)
     this.zoomSel.disabled = !n;
     this.pagenoEl.disabled = !n;
     off('close', !has);
     ['rotL', 'rotR', 'delete', 'send', 'extract'].forEach((k) => off(k, !sel));
     b.fitWidth.classList.toggle('on', this.zoomMode === 'width');
     b.fitPage.classList.toggle('on', this.zoomMode === 'page');
+    off('viewSingle', !n);
+    off('viewContinuous', !n);
+    b.viewSingle.classList.toggle('on', this.viewMode === 'single');
+    b.viewContinuous.classList.toggle('on', this.viewMode === 'continuous');
   }
 
   // ---------- 편집 (되돌리기 기록 포함) ----------
@@ -547,6 +572,8 @@ export class Pane {
       zoomOut: () => this.zoomStep(-1),
       fitWidth: () => this.setZoom('width'),
       fitPage: () => this.setZoom('page'),
+      viewSingle: () => this.setViewMode('single'),
+      viewContinuous: () => this.setViewMode('continuous'),
       close: () => this.closeDoc(),
       rotL: () => this.rotate(-90),
       rotR: () => this.rotate(90),
@@ -583,10 +610,27 @@ export class Pane {
       if (raf) return;
       raf = requestAnimationFrame(() => { raf = 0; this.trackCurrent(); });
     });
+    let lastFlip = 0;
     this.main.el.addEventListener('wheel', (e) => {
-      if (!e.ctrlKey || !this.count) return;
+      if (!this.count) return;
+      if (e.ctrlKey) {
+        e.preventDefault();
+        this.zoomStep(e.deltaY < 0 ? 1 : -1);
+        return;
+      }
+      if (this.viewMode !== 'single' || !e.deltaY) return;
+      const m = this.main.el;
+      const atTop = m.scrollTop <= 0;
+      const atBottom = m.scrollTop + m.clientHeight >= m.scrollHeight - 1;
+      const down = e.deltaY > 0;
+      if ((down && !atBottom) || (!down && !atTop)) return; // 쪽 안에서는 그냥 스크롤
       e.preventDefault();
-      this.zoomStep(e.deltaY < 0 ? 1 : -1);
+      // 휠 한 번에 여러 쪽이 넘어가지 않도록
+      if (e.timeStamp - lastFlip < 350) return;
+      const next = this.current + (down ? 1 : -1);
+      if (next < 0 || next >= this.count) return;
+      lastFlip = e.timeStamp;
+      this.goTo(next, { atEnd: !down });
     }, { passive: false });
     let lastW = 0;
     let lastH = 0;
