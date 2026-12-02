@@ -372,12 +372,15 @@ async function runSelftest() {
   let result;
   try {
     const diag = process.env.PDFV_DIAG;
+    const perf = process.env.PDFV_PERF;
     // 렌더러 쪽에서 멈추면 90초 뒤 실패로 끝낸다 (화면·로그는 남김)
     const limit = new Promise((_, reject) => setTimeout(() => reject(new Error('자체 점검 시간 초과(90초)')), 90000));
-    result = await Promise.race([limit, win.webContents.executeJavaScript(diag
-      ? `window.__diag(${JSON.stringify(diag)})`
-      : `window.__selftest(${JSON.stringify(fixtures)})`)]);
-    if (!process.env.PDFV_DIAG && result && result.checks) {
+    result = await Promise.race([limit, win.webContents.executeJavaScript(perf
+      ? `window.__perf(${JSON.stringify(perf)})`
+      : diag
+        ? `window.__diag(${JSON.stringify(diag)})`
+        : `window.__selftest(${JSON.stringify(fixtures)})`)]);
+    if (!diag && !perf && result && result.checks) {
       // 앱 이름·아이콘
       const named = { name: app.getName(), title: win.getTitle().endsWith(APP_NAME), icon: require('node:fs').existsSync(APP_ICON) };
       const namedOk = named.name === APP_NAME && named.title && named.icon;
@@ -437,7 +440,7 @@ async function runSelftest() {
     result = { ok: false, error: String(err && err.stack || err) };
   }
   // Ctrl+휠: 실제 마우스 입력 경로(Chromium 입력 이벤트)로 확대/축소 확인
-  if (result && result.checks && !process.env.PDFV_DIAG) {
+  if (result && result.checks && !process.env.PDFV_DIAG && !process.env.PDFV_PERF) {
     try {
       const info = () => win.webContents.executeJavaScript('window.__zoomInfo()');
       const wheel = async (dy, modifiers) => {

@@ -215,6 +215,65 @@ if (new URLSearchParams(location.search).has('selftest')) {
     return { side: p.side, zoom: p.zoom, mode: p.zoomMode, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
   };
 
+  // 큰 파일 여는 시간 재기 (PDFV_PERF=파일): 단계별 시간(ms)
+  window.__perf = async (file) => {
+    const { openPdf } = await import('./pdfjs.js');
+    const t = [];
+    let t0 = performance.now();
+    const lap = (label) => { const n = performance.now(); t.push([label, Math.round(n - t0)]); t0 = n; };
+    const f = await window.api.readFile(file); lap(`파일 읽기+전달(${Math.round(f.bytes.length / 1e6)}MB)`);
+    const copy = f.bytes.slice(); lap('바이트 복사');
+    const pdf = await openPdf(copy); lap(`pdf.js 열기(${pdf.numPages}쪽)`);
+    for (let i = 1; i <= pdf.numPages; i++) await pdf.getPage(i);
+    lap('모든 쪽 크기(순서대로)');
+    await pdf.loadingTask.destroy();
+    // 앱의 실제 열기: 열기 시작 → 본문·축소판 첫 그림이 보일 때까지
+    const L = ctx.panes.left;
+    const firstCanvas = (strip) => new Promise((res) => {
+      const tick = () => (strip.el.querySelector('.sheet > canvas') ? res() : setTimeout(tick, 20));
+      tick();
+    });
+    const firstCanvasAt = (strip, i) => new Promise((res) => {
+      const tick = () => (strip.items[i] && strip.items[i].querySelector('.sheet > canvas') ? res() : setTimeout(tick, 20));
+      tick();
+    });
+    const s0 = performance.now();
+    const opened = L.openPath(file, { ask: false });
+    await opened;
+    const tOpen = Math.round(performance.now() - s0);
+    await Promise.all([firstCanvas(L.main), firstCanvas(L.thumbs)]);
+    t.push(['앱 열기 완료', tOpen], ['첫 본문·축소판 그림까지', Math.round(performance.now() - s0)]);
+    // 보이는 축소판이 모두 그려질 때까지
+    const visibleDone = (strip) => new Promise((res) => {
+      const tick = () => {
+        const box = strip.el.getBoundingClientRect();
+        const vis = strip.items.filter((el) => { const r = el.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; });
+        if (vis.every((el) => el.querySelector('.sheet > canvas'))) res(vis.length); else setTimeout(tick, 20);
+      };
+      tick();
+    });
+    const nThumb = await visibleDone(L.thumbs);
+    t.push([`보이는 축소판 ${nThumb}개 다 그림`, Math.round(performance.now() - s0)]);
+    // 쪽 하나 그리는 시간 (축소판 크기 / 본문 크기)
+    const page = await L.pdf.getPage(100);
+    for (const [label, scale] of [['100쪽 축소판 크기 그리기', L.scaleFor('thumb', 99)], ['100쪽 본문 크기 그리기', L.scaleFor('main', 99)]]) {
+      const vp = page.getViewport({ scale });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const a0 = performance.now();
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      t.push([`${label}(${c.width}px)`, Math.round(performance.now() - a0)]);
+    }
+    // 축소판을 한참 아래로 내렸을 때
+    const s1 = performance.now();
+    L.goTo(600, { instant: true });
+    await new Promise((r) => setTimeout(r, 50));
+    const n2 = await visibleDone(L.thumbs);
+    await firstCanvasAt(L.main, 600);
+    t.push([`600쪽으로 이동 → 본문+보이는 축소판 ${n2}개`, Math.round(performance.now() - s1)]);
+    return { ok: true, timings: t, memMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
+  };
+
   // 실제 파일 진단: OSD 에 넣은 그림과 판정을 그대로 돌려준다
   window.__diag = async (file) => {
     const L = ctx.panes.left;
