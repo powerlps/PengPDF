@@ -7,41 +7,73 @@
   <title>PDF 뷰어</title>
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="dual">
+  <header id="toolbar" class="bar">
+    <button data-act="open" data-icon="open" data-label="열기" title="열기 (Ctrl+O)"></button>
+    <button data-act="new" data-icon="new" data-label="만들기" title="빈 PDF 만들기"></button>
+    <span class="sep"></span>
+    <button data-act="save" data-icon="save" title="저장 (Ctrl+S)"></button>
+    <button data-act="saveAs" data-icon="saveAs" title="다른 이름으로 저장 (Ctrl+Shift+S)"></button>
+    <button data-act="undo" data-icon="undo" title="되돌리기 (Ctrl+Z)"></button>
+    <span class="sep"></span>
+    <button data-act="rotL" data-icon="rotL" title="왼쪽으로 회전 (선택 쪽, 없으면 현재 쪽)"></button>
+    <button data-act="rotR" data-icon="rotR" title="오른쪽으로 회전 (선택 쪽, 없으면 현재 쪽)"></button>
+    <button data-act="autoRotate" data-icon="autoRotate" data-label="자동 회전" title="쪽 방향 자동으로 바로잡기 (선택 쪽, 없으면 전체)"></button>
+    <button data-act="delete" data-icon="delete" title="쪽 삭제 (Del)"></button>
+    <span class="sep"></span>
+    <button data-act="extract" data-icon="extract" data-label="추출" title="선택 쪽을 새 PDF 파일로 저장"></button>
+    <button data-act="send" data-icon="sendRight" data-label="보내기" title="선택 쪽을 반대쪽 문서 끝에 복사"></button>
+    <span class="grow"></span>
+    <button data-act="dual" data-icon="dual" data-label="2단 보기" title="두 문서를 나란히 보기"></button>
+  </header>
+
   <main id="panes">
     <section class="pane" data-side="left"></section>
-    <div class="divider"></div>
+    <div class="splitter" title="끌어서 좌우 폭 조절"></div>
     <section class="pane" data-side="right"></section>
   </main>
-  <footer id="statusbar"><span id="status">PDF 를 열거나 창에 끌어다 놓으세요.</span><span id="hint">Ctrl+O 열기 · Ctrl+S 저장 · Ctrl+Z 되돌리기 · Del 삭제 · Ctrl+A 전체 선택 · Ctrl+휠 확대/축소</span></footer>
+
+  <footer id="statusbar"><span id="status">PDF 를 열거나 창에 끌어다 놓으세요.</span><span id="hint">축소판: 클릭·Ctrl·Shift 선택, 끌어서 이동/복사, 오른쪽 클릭 메뉴 · PgUp/PgDn 쪽 이동 · Ctrl+휠 확대/축소</span></footer>
+
+  <div id="menu" class="menu" hidden></div>
 
   <template id="pane-template">
-    <div class="toolbar">
-      <button data-act="open" title="열기 (Ctrl+O)">열기</button>
-      <button data-act="new" title="빈 PDF">새 PDF</button>
-      <button data-act="save" title="저장 (Ctrl+S)">저장</button>
-      <button data-act="saveAs" title="다른 이름으로 저장 (Ctrl+Shift+S)">다른 이름</button>
+    <div class="bar navbar">
+      <button data-act="toggleThumbs" data-icon="thumbs" title="페이지 축소판 보이기/숨기기"></button>
+      <div class="doc-title"><span class="name">문서 없음</span></div>
+      <button data-act="prev" data-icon="prev" title="이전 쪽 (PgUp)"></button>
+      <button data-act="next" data-icon="next" title="다음 쪽 (PgDn)"></button>
+      <input class="pageno" type="text" inputmode="numeric" title="쪽 번호를 입력하고 Enter">
+      <span class="pagecount">/ 0</span>
       <span class="sep"></span>
-      <button data-act="rotL" title="선택 쪽 왼쪽으로 회전">⟲</button>
-      <button data-act="rotR" title="선택 쪽 오른쪽으로 회전">⟳</button>
-      <button data-act="autoRotate" title="선택 쪽(없으면 전체)의 방향을 자동으로 바로잡기">자동 회전</button>
-      <button data-act="delete" title="선택 쪽 삭제 (Del)">삭제</button>
+      <button data-act="zoomOut" data-icon="zoomOut" title="축소 (Ctrl+휠)"></button>
+      <button data-act="zoomIn" data-icon="zoomIn" title="확대 (Ctrl+휠)"></button>
+      <select class="zoomsel" title="배율"></select>
       <span class="sep"></span>
-      <button data-act="send" class="send" title="선택 쪽을 반대쪽 PDF 끝에 복사"></button>
-      <button data-act="extract" title="선택 쪽만 새 PDF 파일로 저장">추출</button>
+      <button data-act="fitWidth" data-icon="fitWidth" title="폭 맞춤"></button>
+      <button data-act="fitPage" data-icon="fitPage" title="쪽 맞춤"></button>
+      <button data-act="close" data-icon="close" class="close" title="문서 닫기"></button>
     </div>
-    <div class="info">
-      <span class="name">비어 있음</span>
-      <span class="meta"></span>
-      <span class="zoom">
-        <button data-act="zoomOut" title="축소 (Ctrl+휠)">−</button>
-        <button data-act="fit" class="zoom-label" title="폭 맞춤">폭</button>
-        <button data-act="zoomIn" title="확대 (Ctrl+휠)">+</button>
-      </span>
-    </div>
-    <div class="pages" tabindex="0">
-      <div class="empty">PDF 를 열거나<br>파일·쪽을 여기로 끌어다 놓으세요</div>
-      <div class="drop-mark"></div>
+    <div class="body">
+      <aside class="thumbpanel">
+        <div class="tp-head"><span>페이지 축소판</span><span class="tp-count"></span></div>
+        <div class="tp-tools">
+          <button data-act="delete" data-icon="delete" title="쪽 삭제 (Del)"></button>
+          <button data-act="rotL" data-icon="rotL" title="왼쪽으로 회전"></button>
+          <button data-act="rotR" data-icon="rotR" title="오른쪽으로 회전"></button>
+          <button data-act="extract" data-icon="extract" title="새 파일로 추출"></button>
+          <button data-act="send" data-icon="sendRight" title="반대쪽 문서로 보내기"></button>
+        </div>
+        <div class="thumbs" tabindex="0"></div>
+        <div class="tp-resize" title="끌어서 폭 조절"></div>
+      </aside>
+      <div class="main" tabindex="0">
+        <div class="empty">
+          <div class="empty-icon"></div>
+          PDF 를 <b>열기</b> 하거나<br>파일을 여기로 끌어다 놓으세요<br>
+          <small>반대쪽 축소판의 쪽을 끌어와도 됩니다</small>
+        </div>
+      </div>
     </div>
   </template>
 

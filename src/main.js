@@ -169,6 +169,9 @@ async function runSelftest() {
     await fs.mkdir(out, { recursive: true });
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(out, 'selftest.png'), img.toPNG());
+    // 두 번째 장면(1단 보기·메뉴 등)이 있으면 한 장 더
+    const more = await win.webContents.executeJavaScript('window.__scene2 ? window.__scene2() : false').catch(() => false);
+    if (more) await fs.writeFile(path.join(out, 'selftest-2.png'), (await win.webContents.capturePage()).toPNG());
     await fs.writeFile(path.join(out, 'selftest.json'), JSON.stringify({ ...result, console: selftestLog }, null, 2));
   } finally {
     app.exit(result && result.ok ? 0 : 1);
