@@ -4,6 +4,7 @@ import { ctx, clamp } from './context.js';
 import { applyIcons, ICONS } from './icons.js';
 import { Pane } from './pane.js';
 import { openPrintDialog } from './print-dialog.js';
+import { openCropDialog } from './crop-dialog.js';
 
 // ---------- 상태 줄 ----------
 const statusEl = document.getElementById('status');
@@ -46,6 +47,7 @@ const toolActs = {
   rotR: (p) => p.rotate(90),
   autoRotate: (p) => p.autoRotate(),
   delete: (p) => p.remove(),
+  crop: (p) => p.startCrop(),
   extract: (p) => p.extract(),
   send: (p) => p.send(),
   dual: () => ctx.setDual(!document.body.classList.contains('dual')),
@@ -70,6 +72,8 @@ function refreshToolbar() {
   off('print', !n);
   ['rotL', 'rotR', 'delete', 'extract', 'send'].forEach((k) => off(k, !t));
   off('autoRotate', !n);
+  off('crop', !n);
+  tb.crop.classList.toggle('on', !!p.cropping);
   off('dual', false);
   tb.dual.classList.toggle('on', document.body.classList.contains('dual'));
   // 보내기 방향은 지금 창에 따라
@@ -159,7 +163,9 @@ document.addEventListener('keydown', (e) => {
   const p = ctx.active;
   const key = e.key.toLowerCase();
   const typing = e.target.closest && e.target.closest('input, select, textarea');
-  if (!document.getElementById('print-dlg').hidden) return; // 인쇄 창이 떠 있으면 단축키 쉼
+  if (!document.getElementById('print-dlg').hidden || !document.getElementById('crop-dlg').hidden) return; // 대화상자가 떠 있으면 단축키 쉼
+  if (p.cropping && !typing && key === 'enter') { e.preventDefault(); p.cropDialog(); return; }
+  if (p.cropping && key === 'escape') { e.preventDefault(); p.endCrop(); ctx.status('자르기를 취소했습니다.'); return; }
   if (e.ctrlKey && key === 'o') { e.preventDefault(); p.open(); }
   else if (e.ctrlKey && key === 'p') { e.preventDefault(); p.print(); }
   else if (e.ctrlKey && key === 's') { e.preventDefault(); if (e.shiftKey) p.saveAs(); else p.save(); }
@@ -230,6 +236,27 @@ if (new URLSearchParams(location.search).has('selftest')) {
     R.setSelection([0, 1]);
     R.print();
     await wait(800);
+    return true;
+  };
+
+  // 네 번째 화면: 본문에서 자르기 영역 고르기 / 다섯 번째: 페이지 상자 설정 창
+  window.__scene4 = async () => {
+    document.getElementById('pd-cancel').click();
+    document.getElementById('menu').hidden = true;
+    const R = ctx.panes.right;
+    ctx.setActive(R);
+    R.setViewMode('continuous');
+    R.setZoom('page');
+    R.goTo(0, { instant: true });
+    R.startCrop();
+    R.cropSel = { page: 0, x0: 0.08, y0: 0.1, x1: 0.85, y1: 0.55 };
+    R.paintCrop();
+    await wait(800);
+    return true;
+  };
+  window.__scene5 = async () => {
+    ctx.panes.right.cropDialog();
+    await wait(1200);
     return true;
   };
 
@@ -436,6 +463,64 @@ if (new URLSearchParams(location.search).has('selftest')) {
       q('#pd-cancel').click();
       await third;
       localStorage.removeItem('print.remember');
+    }
+
+    // 자르기: 90° 돌아간 쪽(2쪽, 화면에서 가로 842×595)에서 영역을 끌어 고르고 Enter → 확인
+    {
+      const dlgEl = document.getElementById('crop-dlg');
+      const q = (s) => dlgEl.querySelector(s);
+      const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
+      L.setSelection([]);
+      L.goTo(1, { instant: true });
+      L.startCrop();
+      check('자르기 도구 켜짐', [L.cropping, L.root.classList.contains('crop-mode')], [true, true]);
+      const sheet = L.main.items[1].querySelector('.sheet');
+      const r = sheet.getBoundingClientRect();
+      const at = (fx2, fy) => ({ clientX: r.left + r.width * fx2, clientY: r.top + r.height * fy, bubbles: true, button: 0, pointerId: 1 });
+      sheet.dispatchEvent(new PointerEvent('pointerdown', at(0.1, 0.2)));
+      L.main.el.dispatchEvent(new PointerEvent('pointermove', at(0.5, 0.5)));
+      L.main.el.dispatchEvent(new PointerEvent('pointerup', at(0.9, 0.7)));
+      const s = L.cropSel;
+      check('끌어서 영역 고르기', s && [s.page, near(s.x0, 0.1, 0.01), near(s.y0, 0.2, 0.01), near(s.x1, 0.9, 0.01), near(s.y1, 0.7, 0.01)], [1, true, true, true, true]);
+      check('고른 영역 표시', !!sheet.querySelector('.crop-box'), true);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await wait(600);
+      check('Enter → 페이지 상자 설정 창', dlgEl.hidden, false);
+      const mm = (pt) => Number((pt * 25.4 / 72).toFixed(3));
+      check('고른 영역이 여백(mm)으로', ['#cd-top', '#cd-bottom', '#cd-left', '#cd-right'].map((id) => near(Number(q(id).value), mm({ '#cd-top': 0.2 * 595, '#cd-bottom': 0.3 * 595, '#cd-left': 0.1 * 842, '#cd-right': 0.1 * 842 }[id]), 0.3)),
+        [true, true, true, true]);
+      check('기본 범위는 고른 쪽 하나', [q('input[name="cd-range"]:checked').value, q('#cd-from').value, q('#cd-to').value], ['range', '2', '2']);
+      q('#cd-unit').value = 'pt';
+      q('#cd-unit').dispatchEvent(new Event('change', { bubbles: true }));
+      check('단위 바꾸기(포인트)', near(Number(q('#cd-left').value), 84.2, 0.6), true);
+      q('#cd-ok').click();
+      await wait(800);
+      check('확인 → 자른 쪽 크기(화면 방향)', [near(L.sizes[1][0], 842 * 0.8, 1), near(L.sizes[1][1], 595 * 0.5, 1)], [true, true]);
+      const bx = (await ops.getPageBoxes(L.bytes))[1];
+      check('자른 쪽 여백(화면 방향, 회전 90° 쪽)', ['top', 'bottom', 'left', 'right'].map((k) => near(bx.crop[k], { top: 119, bottom: 178.5, left: 84.2, right: 84.2 }[k], 1)), [true, true, true, true]);
+      check('자르기 뒤 도구 꺼짐·변경 표시', [L.cropping, L.dirty], [false, true]);
+      await L.undo();
+      check('되돌리기 → 원래 크기', [near(L.sizes[1][0], 842, 1), near(L.sizes[1][1], 595, 1)], [true, true]);
+
+      // 흰 여백 제거 (1쪽: 글이 왼쪽 50pt, 위 60pt 부근부터)
+      const pending = openCropDialog(L, { page: 0, boxes: await ops.getPageBoxes(L.bytes), margins: { top: 0, right: 0, bottom: 0, left: 0 } });
+      await wait(800);
+      q('#cd-white').click();
+      await wait(800);
+      const pt = (id) => Number(q(id).value) * 72 / 25.4 * (q('#cd-unit').value === 'pt' ? 25.4 / 72 : 1);
+      check('흰 여백 제거 → 내용 둘레까지', [pt('#cd-left') > 40 && pt('#cd-left') < 52, pt('#cd-top') > 40 && pt('#cd-top') < 70, pt('#cd-bottom') > 0], [true, true, true]);
+      q('#cd-zero').click();
+      check('0으로 설정', ['#cd-top', '#cd-bottom', '#cd-left', '#cd-right'].map((id) => q(id).value), ['0', '0', '0', '0']);
+      q('#cd-top').value = '5000';
+      q('#cd-top').dispatchEvent(new Event('input', { bubbles: true }));
+      check('여백이 쪽보다 크면 확인 꺼짐', [q('#cd-ok').disabled, /남는 부분이 없습니다/.test(q('#cd-error').textContent)], [true, true]);
+      q('#cd-cancel').click();
+      check('취소 → null', await pending, null);
+      localStorage.removeItem('crop.unit');
+
+      L.startCrop();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      check('Esc → 자르기 도구 꺼짐', L.cropping, false);
     }
 
     // 인쇄 결과를 오른쪽 창에 열어 화면으로 확인

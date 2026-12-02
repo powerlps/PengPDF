@@ -21,6 +21,7 @@
     <button data-act="rotR" data-icon="rotR" title="오른쪽으로 회전 (선택 쪽, 없으면 현재 쪽)"></button>
     <button data-act="autoRotate" data-icon="autoRotate" data-label="자동 회전" title="쪽 방향 자동으로 바로잡기 (선택 쪽, 없으면 전체)"></button>
     <button data-act="delete" data-icon="delete" title="쪽 삭제 (Del)"></button>
+    <button data-act="crop" data-icon="crop" data-label="자르기" title="쪽 자르기: 남길 영역을 끌어서 고르고 Enter"></button>
     <span class="sep"></span>
     <button data-act="extract" data-icon="extract" data-label="추출" title="선택 쪽(없으면 현재 쪽)만 담은 새 문서를 새 창에 열기"></button>
     <button data-act="send" data-icon="sendRight" data-label="보내기" title="선택 쪽을 반대쪽 문서의 선택 쪽(없으면 보고 있는 쪽) 다음에 복사"></button>
@@ -115,6 +116,60 @@
           <div class="pd-line"><span class="k2">용지 크기:</span><select id="pd-paper"></select></div>
           <div class="pd-line right"><button class="btn primary" id="pd-setup-ok">확인</button><button class="btn" id="pd-setup-cancel">취소</button></div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="crop-dlg" class="modal" hidden>
+    <div class="dialog crop-dialog" role="dialog" aria-label="페이지 상자 설정">
+      <div class="dlg-title"><span>페이지 상자 설정</span><small id="cd-doc"></small><button class="dlg-x" id="cd-x" title="닫기">✕</button></div>
+      <div class="cd-body">
+        <fieldset class="cd-box">
+          <legend>페이지 상자</legend>
+          <div class="cd-cols">
+            <div class="cd-controls">
+              <div class="pd-line"><label for="cd-unit" class="k3">단위(<u>N</u>):</label>
+                <select id="cd-unit"><option value="mm">밀리미터</option><option value="cm">센티미터</option><option value="in">인치</option><option value="pt">포인트</option></select></div>
+              <fieldset class="cd-margins">
+                <legend>여백 컨트롤</legend>
+                <div class="pd-line"><label for="cd-top" class="k3">위쪽(<u>O</u>):</label><input id="cd-top" data-side="top" type="number" min="0"><span class="cd-u"></span></div>
+                <div class="pd-line"><label for="cd-bottom" class="k3">아래쪽(<u>B</u>):</label><input id="cd-bottom" data-side="bottom" type="number" min="0"><span class="cd-u"></span></div>
+                <div class="pd-line"><label for="cd-left" class="k3">왼쪽(<u>L</u>):</label><input id="cd-left" data-side="left" type="number" min="0"><span class="cd-u"></span></div>
+                <div class="pd-line"><label for="cd-right" class="k3">오른쪽(<u>R</u>):</label><input id="cd-right" data-side="right" type="number" min="0"><span class="cd-u"></span></div>
+                <label><input type="checkbox" id="cd-lock"> 비율 제한(<u>P</u>)</label>
+                <label><input type="checkbox" id="cd-white"> 흰 여백 제거(<u>W</u>)</label>
+                <div class="pd-line cd-btns">
+                  <button class="btn" id="cd-zero">0으로 설정(<u>Z</u>)</button>
+                  <button class="btn" id="cd-revert">선택 부분으로 되돌리기(<u>V</u>)</button>
+                </div>
+              </fieldset>
+            </div>
+            <div class="cd-right">
+              <div class="cd-preview"><div class="cd-page" id="cd-page"><div class="cd-crop" id="cd-crop"></div></div></div>
+              <div class="cd-size" id="cd-size"></div>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset class="cd-range">
+          <legend>페이지 범위</legend>
+          <div class="cd-range-row">
+            <label><input type="radio" name="cd-range" value="all"> 모두(<u>A</u>)</label>
+            <label id="cd-sel-row"><input type="radio" name="cd-range" value="selected"> <span id="cd-sel-label">선택한 페이지</span></label>
+          </div>
+          <div class="pd-line">
+            <label><input type="radio" name="cd-range" value="range"> 시작(<u>F</u>):</label><input id="cd-from" type="number" min="1">
+            <label for="cd-to">끝(<u>T</u>):</label><input id="cd-to" type="number" min="1"><span id="cd-count"></span>
+            <span class="grow"></span>
+            <label for="cd-subset">적용 대상(<u>Y</u>):</label>
+            <select id="cd-subset"><option value="all">짝수 및 홀수 페이지</option><option value="odd">홀수 페이지만</option><option value="even">짝수 페이지만</option></select>
+          </div>
+        </fieldset>
+      </div>
+      <div class="pd-bottom">
+        <span class="pd-msg" id="cd-error"></span>
+        <span class="grow"></span>
+        <button class="btn primary" id="cd-ok">확인</button>
+        <button class="btn" id="cd-cancel">취소</button>
       </div>
     </div>
   </div>

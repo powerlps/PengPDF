@@ -27,6 +27,7 @@ export const ICONS = {
   viewContinuous: svg(`<rect x="4.5" y="0.5" width="11" height="8" fill="#fff" stroke="#6f7c8e"/><rect x="4.5" y="11.5" width="11" height="8" fill="#fff" stroke="#6f7c8e"/><path d="M7 3h6M7 5.5h6M7 14h6M7 16.5h6" stroke="#3d6db3"/><path d="M18 4v12" stroke="#2d8a2d" stroke-width="1.4"/><path d="M18 18l-2-3h4z" fill="#2d8a2d"/>`),
   thumbs: svg(`<rect x="1.5" y="2.5" width="17" height="15" fill="#fff" stroke="#6f7c8e"/><rect x="1.5" y="2.5" width="6" height="15" fill="#dfe8f5" stroke="#6f7c8e"/><rect x="3" y="4.5" width="3" height="4" fill="#9aa9bd"/><rect x="3" y="11" width="3" height="4" fill="#9aa9bd"/>`),
   close: svg(`<path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="#7a828d" stroke-width="1.8"/>`),
+  crop: svg(`<rect x="5.5" y="5.5" width="9" height="9" fill="#dfe8f5"/><path d="M5 1v14h14" fill="none" stroke="#3d6db3" stroke-width="2.2"/><path d="M1 5h14v14" fill="none" stroke="#566070" stroke-width="2.2"/>`),
   selectAll: svg(`<rect x="2.5" y="2.5" width="15" height="15" fill="none" stroke="#3d6db3" stroke-dasharray="2 1.5"/><path d="M6 10l3 3 5-6" fill="none" stroke="#2d8a2d" stroke-width="2"/>`),
 };
 

@@ -135,3 +135,103 @@ export function parsePageRanges(text, count) {
   }
   return out;
 }
+
+// ---------- 자르기 (CropBox) ----------
+// 여백은 늘 "화면에 보이는 방향"(쪽 회전 반영) 기준 { top, right, bottom, left } (pt), 미디어 상자에서 잰 값이다.
+export const MIN_CROP_PT = 7.2; // 자른 뒤 최소 폭·높이 (약 2.5mm)
+const SIDES = ['top', 'right', 'bottom', 'left'];
+
+/** PDF 좌표(회전 전) 여백 → 화면 방향 여백. 시계 방향 90° 회전이면 원래 왼쪽이 위가 된다 */
+export function userToVisual(m, rotation) {
+  const k = (norm(rotation) / 90) % 4; // 화면 변 i 에는 원래 변 (i - k) 이 온다
+  return Object.fromEntries(SIDES.map((s, i) => [s, m[SIDES[(i - k + 4) % 4]]]));
+}
+
+export function visualToUser(m, rotation) {
+  const k = (norm(rotation) / 90) % 4;
+  return Object.fromEntries(SIDES.map((s, i) => [s, m[SIDES[(i + k) % 4]]]));
+}
+
+function boxesOf(page) {
+  const media = page.getMediaBox();
+  const crop = page.getCropBox();
+  // 자르기 상자가 미디어 상자 밖으로 나간 부분은 보이지 않으므로 잘라서 본다
+  const x0 = Math.max(media.x, crop.x);
+  const y0 = Math.max(media.y, crop.y);
+  const x1 = Math.min(media.x + media.width, crop.x + crop.width);
+  const y1 = Math.min(media.y + media.height, crop.y + crop.height);
+  const user = {
+    left: x0 - media.x,
+    bottom: y0 - media.y,
+    right: media.x + media.width - x1,
+    top: media.y + media.height - y1,
+  };
+  return { media, user };
+}
+
+/** 쪽마다 { rotation, media: {w,h}(화면 방향), crop: 화면 방향 여백 } */
+export async function getPageBoxes(bytes) {
+  const doc = await load(bytes);
+  return doc.getPages().map((page) => {
+    const rotation = norm(page.getRotation().angle);
+    const { media, user } = boxesOf(page);
+    const side = rotation % 180 !== 0;
+    return {
+      rotation,
+      media: { w: side ? media.height : media.width, h: side ? media.width : media.height },
+      crop: userToVisual(user, rotation),
+    };
+  });
+}
+
+/** indices 쪽의 자르기 상자를 화면 방향 여백 margins(미디어 상자 기준, pt)로 정한다. 0 이면 자르기 없앰 */
+export async function cropPages(bytes, indices, margins) {
+  const doc = await load(bytes);
+  const pages = doc.getPages();
+  for (const s of SIDES) if (!(margins[s] >= 0)) throw new Error('여백은 0 이상이어야 합니다');
+  for (const i of indices) {
+    const page = pages[i];
+    if (!page) continue;
+    const u = visualToUser(margins, norm(page.getRotation().angle));
+    const media = page.getMediaBox();
+    const w = media.width - u.left - u.right;
+    const h = media.height - u.top - u.bottom;
+    if (w < MIN_CROP_PT || h < MIN_CROP_PT) throw new Error(`${i + 1}쪽: 여백이 쪽보다 커서 남는 부분이 없습니다`);
+    page.setCropBox(media.x + u.left, media.y + u.bottom, w, h);
+  }
+  return save(doc);
+}
+
+/** 미리 보기용: index 쪽 하나를 자르기 상자 없이(미디어 상자 전체) 담은 PDF */
+export async function uncroppedPage(bytes, index) {
+  const out = await load(await extractPages(bytes, [index]));
+  const page = out.getPage(0);
+  const m = page.getMediaBox();
+  page.setCropBox(m.x, m.y, m.width, m.height);
+  return save(out);
+}
+
+/**
+ * 흰 여백 찾기: RGBA 그림에서 내용(어두운 점)이 있는 범위를 0..1 비율로 돌려준다. 내용이 없으면 null.
+ * 스캔 잡티에 흔들리지 않도록 한 줄에 어두운 점이 일정 개수 이상일 때만 내용으로 본다.
+ */
+export function inkBounds({ data, width, height }, { threshold = 200, minShare = 0.002 } = {}) {
+  const rows = new Uint32Array(height);
+  const cols = new Uint32Array(width);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const k = (y * width + x) * 4;
+      const a = data[k + 3] / 255;
+      const lum = (0.299 * data[k] + 0.587 * data[k + 1] + 0.114 * data[k + 2]) * a + 255 * (1 - a);
+      if (lum < threshold) { rows[y]++; cols[x]++; }
+    }
+  }
+  const rowMin = Math.max(1, Math.round(width * minShare));
+  const colMin = Math.max(1, Math.round(height * minShare));
+  const first = (arr, min) => arr.findIndex((v) => v >= min);
+  const last = (arr, min) => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] >= min) return i; return -1; };
+  const y0 = first(rows, rowMin);
+  const x0 = first(cols, colMin);
+  if (y0 < 0 || x0 < 0) return null;
+  return { x0: x0 / width, y0: y0 / height, x1: (last(cols, colMin) + 1) / width, y1: (last(rows, rowMin) + 1) / height };
+}

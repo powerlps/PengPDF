@@ -1,7 +1,7 @@
 // pdfops 단위 테스트: npm test
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, degrees } from 'pdf-lib';
 import * as ops from '../src/renderer/pdfops.mjs';
 import { placement, filterPages } from '../src/renderer/layout.mjs';
 
@@ -120,6 +120,50 @@ const tests = {
     assert.deepEqual(filterPages(all, { subset: 'odd' }), [0, 2, 4]);
     assert.deepEqual(filterPages(all, { subset: 'even', reverse: true }), [3, 1]);
     assert.deepEqual(filterPages([4, 1], {}), [4, 1]);
+  },
+  async '자르기: 화면 방향 ↔ PDF 좌표 여백 변환 (회전 4방향, 왕복)'() {
+    const m = { top: 1, right: 2, bottom: 3, left: 4 };
+    assert.deepEqual(ops.userToVisual(m, 0), m);
+    assert.deepEqual(ops.userToVisual(m, 90), { top: 4, right: 1, bottom: 2, left: 3 }); // 원래 왼쪽이 위로
+    assert.deepEqual(ops.userToVisual(m, 180), { top: 3, right: 4, bottom: 1, left: 2 });
+    assert.deepEqual(ops.userToVisual(m, 270), { top: 2, right: 3, bottom: 4, left: 1 });
+    for (const r of [0, 90, 180, 270]) assert.deepEqual(ops.visualToUser(ops.userToVisual(m, r), r), m);
+  },
+  async '자르기: 화면 기준 여백으로 CropBox 설정 → 크기·여백 확인, 0 이면 원래대로'() {
+    const doc = await PDFDocument.create();
+    doc.addPage([400, 600]);
+    doc.addPage([400, 600]).setRotation(degrees(90));
+    const bytes = await doc.save();
+    const m = { top: 10, right: 20, bottom: 30, left: 40 };
+    const cut = await ops.cropPages(bytes, [0, 1], m);
+    const boxes = await ops.getPageBoxes(cut);
+    assert.deepEqual(boxes[0].crop, m);
+    assert.deepEqual(boxes[1].crop, m); // 돌아간 쪽도 화면에서 본 여백이 같다
+    assert.deepEqual(boxes[1].media, { w: 600, h: 400 });
+    const d = await PDFDocument.load(cut);
+    const c0 = d.getPage(0).getCropBox();
+    assert.deepEqual([c0.x, c0.y, c0.width, c0.height], [40, 30, 340, 560]);
+    const c1 = d.getPage(1).getCropBox(); // 90°: 화면 위=원래 왼쪽, 화면 오른쪽=원래 위 …
+    assert.deepEqual([c1.x, c1.y, c1.width, c1.height], [10, 40, 400 - 10 - 30, 600 - 20 - 40]);
+    const back = await ops.getPageBoxes(await ops.cropPages(cut, [0], { top: 0, right: 0, bottom: 0, left: 0 }));
+    assert.deepEqual(back[0].crop, { top: 0, right: 0, bottom: 0, left: 0 });
+    await assert.rejects(ops.cropPages(bytes, [0], { top: 300, right: 0, bottom: 300, left: 0 }), /남는 부분이 없습니다/);
+  },
+  async '자르기: 미리 보기용 쪽은 자르기 상자 없이'() {
+    const doc = await PDFDocument.create();
+    doc.addPage([400, 600]).setCropBox(50, 50, 100, 100);
+    const one = await PDFDocument.load(await ops.uncroppedPage(await doc.save(), 0));
+    const c = one.getPage(0).getCropBox();
+    assert.deepEqual([one.getPageCount(), c.x, c.y, c.width, c.height], [1, 0, 0, 400, 600]);
+  },
+  async '흰 여백 찾기: 내용 범위, 잡티 한 점은 무시, 빈 그림은 null'() {
+    const W = 100, H = 50;
+    const img = { width: W, height: H, data: new Uint8ClampedArray(W * H * 4).fill(255) };
+    const dot = (x, y) => { const k = (y * W + x) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = 0; };
+    assert.equal(ops.inkBounds(img), null);
+    for (let y = 10; y < 40; y++) for (let x = 20; x < 70; x++) dot(x, y);
+    dot(95, 2); // 잡티
+    assert.deepEqual(ops.inkBounds(img, { minShare: 0.03 }), { x0: 0.2, y0: 0.2, x1: 0.7, y1: 0.8 });
   },
 };
 

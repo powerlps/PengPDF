@@ -222,6 +222,48 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
 .pd-setup-box { width: 340px; padding: 12px 14px; background: #f0f0f0; border: 1px solid #7a7a7a; box-shadow: 0 4px 16px rgba(0,0,0,.3); display: flex; flex-direction: column; gap: 10px; }
 #pd-paper { flex: 1; }
 
+/* ---------- 자르기: 본문에서 영역 고르기 ---------- */
+.pg-main .sheet { position: relative; }
+.sheet > canvas { display: block; width: 100%; height: 100%; }
+.pane.crop-mode .pg-main .sheet { cursor: crosshair; }
+.crop-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.crop-box {
+  position: absolute; pointer-events: auto; cursor: move;
+  outline: 1px solid #fff; border: 1px dashed #1a1a1a; box-sizing: border-box;
+}
+.crop-shade { position: absolute; background: rgba(0,0,0,.32); }
+.crop-box i { position: absolute; width: 8px; height: 8px; margin: -5px 0 0 -5px; background: #fff; border: 1px solid #1a1a1a; }
+.crop-box i[data-h="nw"] { left: 0; top: 0; cursor: nwse-resize; }
+.crop-box i[data-h="n"] { left: 50%; top: 0; cursor: ns-resize; }
+.crop-box i[data-h="ne"] { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-box i[data-h="e"] { left: 100%; top: 50%; cursor: ew-resize; }
+.crop-box i[data-h="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+.crop-box i[data-h="s"] { left: 50%; top: 100%; cursor: ns-resize; }
+.crop-box i[data-h="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
+.crop-box i[data-h="w"] { left: 0; top: 50%; cursor: ew-resize; }
+
+/* ---------- 대화상자 (페이지 상자 설정) ---------- */
+.crop-dialog { width: 760px; max-width: calc(100vw - 24px); }
+.cd-body { padding: 8px 14px 0; display: flex; flex-direction: column; gap: 8px; }
+.dialog fieldset { border: 1px solid #d0d0d0; margin: 0; padding: 6px 12px 10px; }
+.dialog legend { padding: 0 4px; }
+.cd-cols { display: flex; gap: 16px; }
+.cd-controls { flex: 0 0 330px; display: flex; flex-direction: column; gap: 8px; }
+.cd-margins { display: flex; flex-direction: column; gap: 6px; }
+.dialog .k3 { width: 84px; }
+.cd-margins input[type="number"] { width: 110px; }
+.cd-u { color: #444; min-width: 22px; }
+.cd-btns { margin-top: 4px; }
+.cd-btns .btn { min-width: 0; }
+.cd-right { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.cd-preview { width: 300px; height: 290px; display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #d5d5d5; }
+.cd-page { position: relative; flex: none; background: #fff; outline: 1px solid #2b4dd8; overflow: hidden; }
+.cd-page canvas { display: block; width: 100%; height: 100%; }
+.cd-crop { position: absolute; outline: 1px solid #00b000; box-shadow: 0 0 0 9999px rgba(0,0,0,.28); }
+.cd-range-row { display: flex; gap: 24px; margin-bottom: 6px; }
+.cd-range input[type="number"] { width: 64px; }
+#cd-count { color: #444; }
+
 /* ---------- 상태 줄 ---------- */
 #statusbar {
   display: flex; justify-content: space-between; gap: 16px; padding: 3px 10px;

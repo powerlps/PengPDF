@@ -5,6 +5,7 @@ import { ctx, PX_PER_PT, clamp, baseName, rangesLabel } from './context.js';
 import { applyIcons } from './icons.js';
 import { Strip } from './strip.js';
 import { openPrintDialog, PAPERS } from './print-dialog.js';
+import { openCropDialog } from './crop-dialog.js';
 
 const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.66, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6];
 const ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -65,6 +66,8 @@ export class Pane {
     this.applyModeClasses();
     this.zoom = 1;
     this.history = [];
+    this.cropping = false; // 자르기 영역 고르는 중
+    this.cropSel = null; // { page, x0, y0, x1, y1 } 보이는 쪽에 대한 0..1 비율
 
     const thumbW = Number(localStorage.getItem('thumbWidth')) || 0;
     if (thumbW) this.thumbPanel.style.width = `${thumbW}px`;
@@ -151,6 +154,7 @@ export class Pane {
       if ((await ops.pageCount(bytes).catch(() => -1)) !== 0) throw err;
       pdf = null;
     }
+    this.endCrop(); // 문서가 바뀌면 고른 영역이 맞지 않으므로
     const mainTop = this.main.el.scrollTop;
     const thumbTop = this.thumbs.el.scrollTop;
     const old = this.pdf;
@@ -183,6 +187,7 @@ export class Pane {
   }
 
   async unload() {
+    this.endCrop();
     if (this.pdf) this.pdf.loadingTask.destroy();
     Object.assign(this, { bytes: null, path: null, name: '', dirty: false, pdf: null, sizes: [], current: 0, suggestedPath: null });
     this.selected.clear();
@@ -590,6 +595,149 @@ export class Pane {
     });
   }
 
+  // ---------- 자르기 ----------
+  /** 자르기 도구 켜기: 본문에서 남길 영역을 끌어서 고른 뒤 Enter */
+  startCrop() {
+    if (!this.count || ctx.busy) return;
+    if (this.cropping) { this.endCrop(); return; }
+    Object.values(ctx.panes).forEach((p) => { if (p !== this && p.cropping) p.endCrop(); });
+    this.cropping = true;
+    this.cropSel = null;
+    this.root.classList.add('crop-mode');
+    ctx.status('자르기: 남길 영역을 끌어서 고른 뒤 Enter (영역 안 두 번 클릭도 됨) · Esc 취소');
+    ctx.refresh();
+  }
+
+  endCrop() {
+    if (!this.cropping) return;
+    this.cropping = false;
+    this.cropSel = null;
+    this.root.classList.remove('crop-mode');
+    this.paintCrop();
+    ctx.refresh();
+  }
+
+  /** 고른 영역 그리기 (쪽 그림 위에 얹는다) */
+  paintCrop() {
+    this.root.querySelectorAll('.crop-layer').forEach((el) => el.remove());
+    const s = this.cropSel;
+    if (!s || !this.main.items[s.page]) return;
+    const layer = document.createElement('div');
+    layer.className = 'crop-layer';
+    const box = document.createElement('div');
+    box.className = 'crop-box';
+    box.innerHTML = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((h) => `<i data-h="${h}"></i>`).join('');
+    Object.assign(box.style, {
+      left: `${s.x0 * 100}%`, top: `${s.y0 * 100}%`, width: `${(s.x1 - s.x0) * 100}%`, height: `${(s.y1 - s.y0) * 100}%`,
+    });
+    // 고른 영역 밖은 반투명으로 가린다 (위·아래·왼쪽·오른쪽 띠)
+    const pct = (v) => `${v * 100}%`;
+    for (const [l, t, w, h] of [
+      [0, 0, 1, s.y0], [0, s.y1, 1, 1 - s.y1], [0, s.y0, s.x0, s.y1 - s.y0], [s.x1, s.y0, 1 - s.x1, s.y1 - s.y0],
+    ]) {
+      const shade = document.createElement('div');
+      shade.className = 'crop-shade';
+      Object.assign(shade.style, { left: pct(l), top: pct(t), width: pct(w), height: pct(h) });
+      layer.append(shade);
+    }
+    layer.append(box);
+    this.main.items[s.page].querySelector('.sheet').append(layer);
+  }
+
+  /** 페이지 상자 설정 창: 고른 영역(없으면 지금 자르기 상태)으로 시작 */
+  async cropDialog({ targets = null } = {}) {
+    if (!this.count || ctx.busy || !document.getElementById('crop-dlg').hidden) return;
+    const boxes = await ops.getPageBoxes(this.bytes);
+    const s = this.cropSel;
+    const page = s ? s.page : this.current;
+    const b = boxes[page];
+    let margins = { ...b.crop };
+    if (s) {
+      // 보이는 쪽(지금 자르기 상자) 안의 비율 → 미디어 상자 기준 여백
+      const cw = b.media.w - b.crop.left - b.crop.right;
+      const ch = b.media.h - b.crop.top - b.crop.bottom;
+      margins = {
+        top: b.crop.top + s.y0 * ch,
+        bottom: b.crop.bottom + (1 - s.y1) * ch,
+        left: b.crop.left + s.x0 * cw,
+        right: b.crop.right + (1 - s.x1) * cw,
+      };
+    }
+    const o = await openCropDialog(this, { page, boxes, margins, targets: targets || (this.selected.size > 1 ? this.selection : [page]) });
+    if (!o) return; // 취소: 고른 영역은 그대로 두고 다시 고칠 수 있게
+    this.endCrop();
+    await this.applyCrop(o.pages, o.margins);
+  }
+
+  applyCrop(pages, margins) {
+    return ctx.task('자르기', async () => {
+      await this.edit(await ops.cropPages(this.bytes, pages, margins), { select: this.selection });
+      this.flash(pages);
+      ctx.status(`${rangesLabel(pages)}쪽을 잘랐습니다. (Ctrl+Z 로 되돌리기)`);
+    });
+  }
+
+  /** 본문에서 자르기 영역 끌기: 새로 그리기 / 상자 옮기기 / 손잡이로 크기 바꾸기 */
+  bindCropEvents() {
+    const m = this.main.el;
+    m.addEventListener('pointerdown', (e) => {
+      if (!this.cropping || e.button !== 0) return;
+      const item = e.target.closest('.pg-main');
+      if (!item) return;
+      const i = Number(item.dataset.index);
+      const sheet = item.querySelector('.sheet');
+      const r = sheet.getBoundingClientRect();
+      const pos = (ev) => [clamp((ev.clientX - r.left) / r.width, 0, 1), clamp((ev.clientY - r.top) / r.height, 0, 1)];
+      const [px, py] = pos(e);
+      const old = this.cropSel && this.cropSel.page === i ? { ...this.cropSel } : null;
+      const handle = e.target.dataset && e.target.dataset.h;
+      const onBox = !handle && e.target.classList.contains('crop-box');
+      if (!old && (handle || onBox)) return;
+      e.preventDefault();
+      try { m.setPointerCapture(e.pointerId); } catch { /* 합성 이벤트(점검)에는 포인터가 없다 */ }
+      let mode = 'new';
+      if (handle) mode = 'resize';
+      else if (onBox && old) mode = 'move';
+      const move = (ev) => {
+        const [x, y] = pos(ev);
+        let s;
+        if (mode === 'new') {
+          s = { page: i, x0: Math.min(px, x), y0: Math.min(py, y), x1: Math.max(px, x), y1: Math.max(py, y) };
+        } else if (mode === 'move') {
+          const w = old.x1 - old.x0;
+          const h = old.y1 - old.y0;
+          const nx = clamp(old.x0 + x - px, 0, 1 - w);
+          const ny = clamp(old.y0 + y - py, 0, 1 - h);
+          s = { page: i, x0: nx, y0: ny, x1: nx + w, y1: ny + h };
+        } else {
+          s = { ...old };
+          if (handle.includes('w')) s.x0 = x;
+          if (handle.includes('e')) s.x1 = x;
+          if (handle.includes('n')) s.y0 = y;
+          if (handle.includes('s')) s.y1 = y;
+          s = { page: i, x0: Math.min(s.x0, s.x1), y0: Math.min(s.y0, s.y1), x1: Math.max(s.x0, s.x1), y1: Math.max(s.y0, s.y1) };
+        }
+        this.cropSel = s;
+        this.paintCrop();
+      };
+      const up = (ev) => {
+        m.removeEventListener('pointermove', move);
+        m.removeEventListener('pointerup', up);
+        if (mode === 'new') {
+          move(ev);
+          const s = this.cropSel;
+          // 끌지 않고 클릭만 하면 고른 영역을 지운다
+          if (!s || s.x1 - s.x0 < 0.01 || s.y1 - s.y0 < 0.01) { this.cropSel = null; this.paintCrop(); }
+        }
+      };
+      m.addEventListener('pointermove', move);
+      m.addEventListener('pointerup', up);
+    });
+    m.addEventListener('dblclick', (e) => {
+      if (this.cropping && e.target.closest('.crop-box')) this.cropDialog();
+    });
+  }
+
   toggleThumbs() {
     const hidden = this.root.classList.toggle('no-thumbs');
     localStorage.setItem(`thumbs-hidden-${this.side}`, hidden ? '1' : '0');
@@ -605,6 +753,7 @@ export class Pane {
       '-',
       { label: `${this.side === 'left' ? '오른쪽' : '왼쪽'} 문서로 보내기`, icon: this.side === 'left' ? 'sendRight' : 'sendLeft', run: () => this.send(), disabled: !n },
       { label: '추출 (새 창)', icon: 'extract', run: () => this.extract(), disabled: !n },
+      { label: '페이지 자르기…', icon: 'crop', run: () => this.cropDialog({ targets: this.targets }), disabled: !n },
       '-',
       { label: '삭제', icon: 'delete', run: () => this.remove(), disabled: !n },
       { label: '모두 선택', icon: 'selectAll', run: () => this.setSelection([...Array(this.count).keys()]) },
@@ -630,6 +779,7 @@ export class Pane {
       send: () => this.send(),
       extract: () => this.extract(),
     };
+    this.bindCropEvents();
     this.root.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-act]');
       if (b && acts[b.dataset.act]) acts[b.dataset.act]();
