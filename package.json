@@ -1,7 +1,7 @@
 {
   "name": "pengpdf",
   "productName": "PengPDF",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "PengPDF — Windows 전용 PDF 뷰어 (2단 보기, 자동 회전, 쪽 보내기/추출, 인쇄)",
   "main": "src/main.js",
