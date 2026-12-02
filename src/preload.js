@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('api', {
   setTitle: (t) => ipcRenderer.send('app:set-title', t),
   confirm: (message, buttons) => ipcRenderer.invoke('app:confirm', { message, buttons }),
   detectOrientation: (png) => ipcRenderer.invoke('osd:detect', png),
+  printers: () => ipcRenderer.invoke('print:printers'),
+  print: (job) => ipcRenderer.invoke('print:run', job),
+  onPrintProgress: (cb) => ipcRenderer.on('print:progress', (_e, done, total) => cb(done, total)),
   // 탐색기에서 끌어온 파일의 실제 경로
   pathForFile: (file) => webUtils.getPathForFile(file),
 });

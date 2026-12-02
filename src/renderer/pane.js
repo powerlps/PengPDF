@@ -4,6 +4,7 @@ import * as ops from './pdfops.mjs';
 import { ctx, PX_PER_PT, clamp, baseName, rangesLabel } from './context.js';
 import { applyIcons } from './icons.js';
 import { Strip } from './strip.js';
+import { openPrintDialog, PAPERS } from './print-dialog.js';
 
 const lib = (p) => new URL(`../../node_modules/pdfjs-dist/${p}`, import.meta.url).href;
 pdfjs.GlobalWorkerOptions.workerSrc = lib('build/pdf.worker.mjs');
@@ -494,6 +495,37 @@ export class Pane {
     if (!t.length) return undefined;
     ctx.setDual(true);
     return this.other.dropPages(this, t, this.other.insertPoint);
+  }
+
+  /** 인쇄: 대화상자에서 고른 대로 프린터로 보낸다 */
+  async print() {
+    if (!this.count || ctx.busy) return;
+    const o = await openPrintDialog(this);
+    if (!o) return;
+    await this.printWith(o);
+  }
+
+  printWith(o) {
+    return ctx.task('인쇄', async () => {
+      ctx.status(`인쇄 준비 중… (${o.pages.length}쪽)`, 'busy');
+      const r = await window.api.print({
+        bytes: this.bytes,
+        pages: o.pages,
+        paper: PAPERS[o.paper] || PAPERS.A4,
+        fit: o.fit,
+        autoRotate: o.autoRotate,
+        printer: o.printer,
+        copies: o.copies,
+        duplex: o.duplex,
+        color: !o.gray,
+        showDialog: o.showDialog,
+        toPdf: o.toPdf,
+      });
+      this.lastPrint = r;
+      if (r.ok) ctx.status(`인쇄를 보냈습니다: ${rangesLabel(o.pages)}쪽${o.copies > 1 ? ` × ${o.copies}부` : ''}${o.printer ? ` → ${o.printer}` : ''}`);
+      else if (/cancel/i.test(r.reason || '')) ctx.status('인쇄를 취소했습니다.');
+      else throw new Error(r.reason || '프린터로 보내지 못했습니다');
+    });
   }
 
   /** Acrobat 처럼: 고른 쪽만 담은 저장 안 된 새 문서를 새 창에 연다 */

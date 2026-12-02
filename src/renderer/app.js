@@ -31,6 +31,7 @@ ctx.task = async (label, fn) => {
 // ---------- 상단 도구 모음 ----------
 const toolbar = document.getElementById('toolbar');
 applyIcons(toolbar);
+applyIcons(document.getElementById('print-dlg'));
 const tb = Object.fromEntries([...toolbar.querySelectorAll('button[data-act]')].map((b) => [b.dataset.act, b]));
 
 const toolActs = {
@@ -39,6 +40,7 @@ const toolActs = {
   save: (p) => p.save(),
   saveAs: (p) => p.saveAs(),
   undo: (p) => p.undo(),
+  print: (p) => p.print(),
   rotL: (p) => p.rotate(-90),
   rotR: (p) => p.rotate(90),
   autoRotate: (p) => p.autoRotate(),
@@ -64,6 +66,7 @@ function refreshToolbar() {
   off('save', !has || !p.dirty);
   off('saveAs', !n);
   off('undo', !p.history.length);
+  off('print', !n);
   ['rotL', 'rotR', 'delete', 'extract', 'send'].forEach((k) => off(k, !t));
   off('autoRotate', !n);
   off('dual', false);
@@ -155,7 +158,9 @@ document.addEventListener('keydown', (e) => {
   const p = ctx.active;
   const key = e.key.toLowerCase();
   const typing = e.target.closest && e.target.closest('input, select, textarea');
+  if (!document.getElementById('print-dlg').hidden) return; // 인쇄 창이 떠 있으면 단축키 쉼
   if (e.ctrlKey && key === 'o') { e.preventDefault(); p.open(); }
+  else if (e.ctrlKey && key === 'p') { e.preventDefault(); p.print(); }
   else if (e.ctrlKey && key === 's') { e.preventDefault(); if (e.shiftKey) p.saveAs(); else p.save(); }
   else if (e.ctrlKey && key === 'z') { e.preventDefault(); p.undo(); }
   else if (typing) { /* 입력 중에는 아래 단축키를 쓰지 않음 */ }
@@ -178,6 +183,7 @@ async function openIncoming(files) {
   }
 }
 window.api.onOpenFiles(openIncoming);
+window.api.onPrintProgress((done, total) => ctx.status(`인쇄 준비 중… ${done}/${total}쪽`, 'busy'));
 window.api.initial().then(async ({ files, docs, single }) => {
   // 추출 창 등은 1단 보기로 시작 (사용자 설정은 건드리지 않음)
   if (single) ctx.setDual(false, { remember: false });
@@ -209,6 +215,15 @@ if (new URLSearchParams(location.search).has('selftest')) {
   };
 
   // 두 번째 화면: 왼쪽은 닫고(빈 창) 2단, 오른쪽 축소판 메뉴 열기
+  // 세 번째 화면: 인쇄 대화상자
+  window.__scene3 = async () => {
+    const R = ctx.panes.right;
+    R.setSelection([0, 1]);
+    R.print();
+    await wait(800);
+    return true;
+  };
+
   window.__scene2 = async () => {
     const L = ctx.panes.left;
     const R = ctx.panes.right;
@@ -348,6 +363,21 @@ if (new URLSearchParams(location.search).has('selftest')) {
     check('쪽이 창 안에 다 들어옴(세로·가로 쪽)', [port.bottom <= mr.bottom, land.right <= mr.right], [true, true]);
     L.setViewMode('continuous');
     L.setZoom('width');
+    // 인쇄 (프린터 대신 같은 배치를 PDF 로 출력해 확인)
+    const printers = await window.api.printers();
+    check('프린터 목록 받기', Array.isArray(printers), true);
+    await L.printWith({ pages: [0, 1, 2, 3], paper: 'A4', fit: true, autoRotate: true, copies: 1, duplex: 'simplex', gray: false, toPdf: 'print-a4-fit.pdf' });
+    const p1 = L.lastPrint;
+    check('인쇄(A4·맞춤·자동 회전): 4장 모두 A4', p1 && p1.sizes, [[595, 842], [595, 842], [595, 842], [595, 842]]);
+    check('인쇄: 가로 쪽만 돌려서 배치', p1 && p1.layout.map((x) => x.rotate), [false, true, false, true]);
+    check('인쇄: 용지에 맞춤 → 폭이나 높이가 용지와 같음', p1 && p1.layout.every((x) => Math.abs(x.w - 210) < 0.5 || Math.abs(x.h - 297) < 0.5), true);
+    await L.printWith({ pages: [1], paper: 'B4', fit: false, autoRotate: false, copies: 1, duplex: 'simplex', gray: false, toPdf: 'print-b4-actual.pdf' });
+    const p2 = L.lastPrint;
+    check('인쇄(B4·실제 크기): B4 한 장, 배율 1', [p2 && p2.sizes.length, p2 && p2.sizes[0].map((v) => Math.abs(v - (v > 900 ? 1032 : 728.5)) < 1.5), p2 && p2.layout[0].scale], [1, [true, true], 1]);
+    // 인쇄 결과를 오른쪽 창에 열어 화면으로 확인
+    R.dirty = false;
+    await R.openPath(p1.saved, { ask: false });
+
     L.setSelection([1]);
     L.goTo(1, { instant: true });
     R.setZoom('page');

@@ -83,6 +83,18 @@ const tests = {
       { turned: 270, orientation: 0, confidence: 4 },
     ]), null);
   },
+  async 'parsePageRanges: 단일·범위·열린 범위'() {
+    assert.deepEqual(ops.parsePageRanges('1-3, 5', 10), [0, 1, 2, 4]);
+    assert.deepEqual(ops.parsePageRanges('8-', 10), [7, 8, 9]);
+    assert.deepEqual(ops.parsePageRanges('-2', 10), [0, 1]);
+    assert.deepEqual(ops.parsePageRanges(' 4 ~ 4 ,2', 10), [3, 1]);
+    assert.deepEqual(ops.parsePageRanges('3 5', 10), [2, 4]);
+  },
+  async 'parsePageRanges: 잘못된 입력은 오류'() {
+    for (const bad of ['', '0', '11', '5-3', 'a', '1-2-3', '-']) {
+      assert.throws(() => ops.parsePageRanges(bad, 10), Error, bad);
+    }
+  },
 };
 
 let failed = 0;

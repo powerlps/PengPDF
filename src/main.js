@@ -190,6 +190,95 @@ ipcMain.handle('app:confirm', async (e, { message, buttons }) => {
   return r.response;
 });
 
+// ---------- 인쇄 ----------
+// 숨은 인쇄 창(webContents.id) → { job, requester, onReady }
+const printJobs = new Map();
+
+ipcMain.handle('print:printers', async (e) => {
+  const list = await e.sender.getPrintersAsync();
+  return list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!p.isDefault }));
+});
+
+/**
+ * 인쇄: 숨은 창에서 쪽을 그림으로 배치한 뒤 프린터로 보낸다.
+ * job: { bytes, pages, paper:{w,h}(mm), fit, autoRotate, printer, copies, duplex, color, showDialog }
+ * (자체 점검에서만 toPdf 로 PDF 파일로 출력해 배치를 확인한다)
+ */
+ipcMain.handle('print:run', async (e, job) => {
+  const requester = e.sender;
+  const pw = new BrowserWindow({
+    show: false,
+    width: 800,
+    height: 1000,
+    webPreferences: {
+      preload: path.join(__dirname, 'print-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  const id = pw.webContents.id;
+  const ready = new Promise((resolve) => {
+    printJobs.set(id, {
+      job: { bytes: job.bytes, pages: job.pages, paper: job.paper, fit: job.fit, autoRotate: job.autoRotate },
+      requester,
+      onReady: resolve,
+    });
+  });
+  try {
+    await pw.loadFile(path.join(__dirname, 'renderer', 'print.html'));
+    const built = await ready;
+    if (!built.ok) throw new Error(built.error);
+
+    if (job.toPdf && SELFTEST_OUT) {
+      const target = path.join(SELFTEST_OUT, path.basename(job.toPdf));
+      const data = await pw.webContents.printToPDF({
+        preferCSSPageSize: true,
+        printBackground: true,
+        margins: { top: 0, bottom: 0, left: 0, right: 0 },
+      });
+      await fs.mkdir(SELFTEST_OUT, { recursive: true });
+      await fs.writeFile(target, data);
+      const { PDFDocument } = require('pdf-lib');
+      const doc = await PDFDocument.load(data);
+      const sizes = doc.getPages().map((p) => [Math.round(p.getWidth()), Math.round(p.getHeight())]);
+      return { ok: true, layout: built.layout, saved: target, sizes };
+    }
+
+    const options = {
+      silent: !job.showDialog,
+      printBackground: true,
+      deviceName: job.printer || undefined,
+      copies: Math.max(1, Math.min(99, job.copies || 1)),
+      color: job.color !== false,
+      duplexMode: job.duplex || 'simplex',
+      margins: { marginType: 'none' },
+      pageSize: { width: Math.round(job.paper.w * 1000), height: Math.round(job.paper.h * 1000) }, // 마이크론
+    };
+    const res = await new Promise((resolve) => {
+      pw.webContents.print(options, (success, failureReason) => resolve({ ok: success, reason: failureReason }));
+    });
+    return { ...res, layout: built.layout };
+  } finally {
+    printJobs.delete(id);
+    if (!pw.isDestroyed()) pw.destroy();
+  }
+});
+
+ipcMain.handle('print:get-job', (e) => {
+  const j = printJobs.get(e.sender.id);
+  return j ? j.job : null;
+});
+ipcMain.on('print:progress', (e, done, total) => {
+  const j = printJobs.get(e.sender.id);
+  if (j && !j.requester.isDestroyed()) j.requester.send('print:progress', done, total);
+});
+ipcMain.on('print:ready', (e, result) => {
+  const j = printJobs.get(e.sender.id);
+  if (j) j.onReady(result);
+});
+
 // ---------- 쪽 방향 판별: Tesseract OSD (글자 인식 없이 방향만) ----------
 let osdWorker = null;
 async function getOsdWorker() {
@@ -249,8 +338,10 @@ async function runSelftest() {
       await new Promise((r) => setTimeout(r, 300));
       const saved = await fs.readFile(settingsFile(), 'utf8').then(JSON.parse).catch(() => ({}));
       const dirs = [settings.lastOpenDir, saved.lastOpenDir, await openDialogDir()];
-      const dirOk = dirs.every((d) => d === fixtures);
-      result.checks.push({ label: '최근 연 폴더 기억 → 열기 창 시작 폴더', ok: dirOk, actual: dirs, expected: fixtures });
+      // 점검 마지막에 연 파일은 인쇄 결과 PDF(점검 출력 폴더)
+      const lastDir = path.resolve(SELFTEST_OUT);
+      const dirOk = dirs.every((d) => d === lastDir);
+      result.checks.push({ label: '최근 연 폴더 기억 → 열기 창 시작 폴더', ok: dirOk, actual: dirs, expected: lastDir });
       result.ok = result.ok && dirOk;
 
       const { others, states } = await otherWindowStates();
@@ -279,9 +370,11 @@ async function runSelftest() {
     await fs.mkdir(out, { recursive: true });
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(out, 'selftest.png'), img.toPNG());
-    // 두 번째 장면(1단 보기·메뉴 등)이 있으면 한 장 더
-    const more = await win.webContents.executeJavaScript('window.__scene2 ? window.__scene2() : false').catch(() => false);
-    if (more) await fs.writeFile(path.join(out, 'selftest-2.png'), (await win.webContents.capturePage()).toPNG());
+    // 추가 장면(메뉴·대화상자 등)이 있으면 한 장씩 더
+    for (const n of [2, 3]) {
+      const more = await win.webContents.executeJavaScript(`window.__scene${n} ? window.__scene${n}() : false`).catch(() => false);
+      if (more) await fs.writeFile(path.join(out, `selftest-${n}.png`), (await win.webContents.capturePage()).toPNG());
+    }
     await fs.writeFile(path.join(out, 'selftest.json'), JSON.stringify({ ...result, console: selftestLog }, null, 2));
   } finally {
     app.exit(result && result.ok ? 0 : 1);

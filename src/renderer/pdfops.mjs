@@ -110,3 +110,28 @@ export function decideRotation(tries) {
   if (tries.length < 4 && votes[best] < 2) return null;
   return Number(best);
 }
+
+// ---------- 인쇄할 쪽 지정 ----------
+/**
+ * "1-3, 5, 8-" 같은 쪽 지정 → 0부터 시작하는 쪽 번호 목록 (적은 순서대로, 중복 제거 안 함)
+ * "8-" 는 8쪽부터 끝까지, "-3" 은 처음부터 3쪽까지. 범위를 벗어나거나 형식이 틀리면 Error.
+ */
+export function parsePageRanges(text, count) {
+  const parts = String(text).replace(/\s*([-~])\s*/g, '$1').split(/[,，\s]+/).filter(Boolean);
+  if (!parts.length) throw new Error('인쇄할 쪽을 입력하세요');
+  const out = [];
+  for (const part of parts) {
+    const m = /^(\d*)\s*[-~]\s*(\d*)$/.exec(part) || /^(\d+)$/.exec(part);
+    if (!m) throw new Error(`쪽 지정을 알 수 없습니다: "${part}"`);
+    let a;
+    let b;
+    if (m.length === 2) { a = Number(m[1]); b = a; } else {
+      if (!m[1] && !m[2]) throw new Error(`쪽 지정을 알 수 없습니다: "${part}"`);
+      a = m[1] ? Number(m[1]) : 1;
+      b = m[2] ? Number(m[2]) : count;
+    }
+    if (a < 1 || b > count || a > b) throw new Error(`쪽 범위가 맞지 않습니다: "${part}" (1~${count}쪽)`);
+    for (let i = a; i <= b; i++) out.push(i - 1);
+  }
+  return out;
+}
