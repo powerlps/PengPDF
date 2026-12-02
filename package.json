@@ -1,0 +1,19 @@
+{
+  "name": "pdfviewer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Windows 전용 PDF 뷰어 POC — 2단 보기, 자동 회전, 페이지 보내기/추출",
+  "main": "src/main.js",
+  "scripts": {
+    "test": "node test/run-tests.mjs",
+    "start": "node_modules/electron/dist/electron.exe .",
+    "selftest": "bash test/selftest.sh"
+  },
+  "dependencies": {
+    "@tesseract.js-data/osd": "^1.0.0",
+    "electron": "^45.5.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "tesseract.js": "^7.0.0"
+  }
+}

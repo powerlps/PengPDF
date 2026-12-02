@@ -1,0 +1,17 @@
+// 렌더러에 노출하는 최소 API (Node 기능은 직접 노출하지 않는다)
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  openDialog: () => ipcRenderer.invoke('file:open-dialog'),
+  readFile: (filePath) => ipcRenderer.invoke('file:read', filePath),
+  save: (filePath, bytes) => ipcRenderer.invoke('file:save', { filePath, bytes }),
+  saveAs: (defaultPath, bytes) => ipcRenderer.invoke('file:save-as', { defaultPath, bytes }),
+  initialFiles: () => ipcRenderer.invoke('app:initial-files'),
+  onOpenFiles: (cb) => ipcRenderer.on('app:open-files', (_e, files) => cb(files)),
+  setDirty: (v) => ipcRenderer.send('app:set-dirty', v),
+  setTitle: (t) => ipcRenderer.send('app:set-title', t),
+  confirm: (message, buttons) => ipcRenderer.invoke('app:confirm', { message, buttons }),
+  detectOrientation: (png) => ipcRenderer.invoke('osd:detect', png),
+  // 탐색기에서 끌어온 파일의 실제 경로
+  pathForFile: (file) => webUtils.getPathForFile(file),
+});

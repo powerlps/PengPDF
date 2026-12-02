@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self' blob: data:; font-src 'self' blob: data:">
+  <title>PDF 뷰어</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="panes">
+    <section class="pane" data-side="left"></section>
+    <div class="divider"></div>
+    <section class="pane" data-side="right"></section>
+  </main>
+  <footer id="statusbar"><span id="status">PDF 를 열거나 창에 끌어다 놓으세요.</span><span id="hint">Ctrl+O 열기 · Ctrl+S 저장 · Ctrl+Z 되돌리기 · Del 삭제 · Ctrl+A 전체 선택 · Ctrl+휠 확대/축소</span></footer>
+
+  <template id="pane-template">
+    <div class="toolbar">
+      <button data-act="open" title="열기 (Ctrl+O)">열기</button>
+      <button data-act="new" title="빈 PDF">새 PDF</button>
+      <button data-act="save" title="저장 (Ctrl+S)">저장</button>
+      <button data-act="saveAs" title="다른 이름으로 저장 (Ctrl+Shift+S)">다른 이름</button>
+      <span class="sep"></span>
+      <button data-act="rotL" title="선택 쪽 왼쪽으로 회전">⟲</button>
+      <button data-act="rotR" title="선택 쪽 오른쪽으로 회전">⟳</button>
+      <button data-act="autoRotate" title="선택 쪽(없으면 전체)의 방향을 자동으로 바로잡기">자동 회전</button>
+      <button data-act="delete" title="선택 쪽 삭제 (Del)">삭제</button>
+      <span class="sep"></span>
+      <button data-act="send" class="send" title="선택 쪽을 반대쪽 PDF 끝에 복사"></button>
+      <button data-act="extract" title="선택 쪽만 새 PDF 파일로 저장">추출</button>
+    </div>
+    <div class="info">
+      <span class="name">비어 있음</span>
+      <span class="meta"></span>
+      <span class="zoom">
+        <button data-act="zoomOut" title="축소 (Ctrl+휠)">−</button>
+        <button data-act="fit" class="zoom-label" title="폭 맞춤">폭</button>
+        <button data-act="zoomIn" title="확대 (Ctrl+휠)">+</button>
+      </span>
+    </div>
+    <div class="pages" tabindex="0">
+      <div class="empty">PDF 를 열거나<br>파일·쪽을 여기로 끌어다 놓으세요</div>
+      <div class="drop-mark"></div>
+    </div>
+  </template>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
