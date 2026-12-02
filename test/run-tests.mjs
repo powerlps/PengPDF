@@ -51,6 +51,38 @@ const tests = {
     assert.deepEqual(await names(await ops.movePages(a, [0, 1], 5)), ['A3', 'A4', 'A5', 'A1', 'A2']);
     assert.equal(await ops.movePages(a, [2], 2), a);
   },
+  // 아래 수치는 실제 한글 시험지 스캔(2단, 손글씨 많음)에서 측정한 OSD 결과. 정답 보정은 모두 270
+  async 'decideRotation: 한 번에 확실하면 바로 확정'() {
+    assert.equal(ops.decideRotation([{ turned: 0, orientation: 270, confidence: 10.7 }]), 270);
+  },
+  async 'decideRotation: 애매하면 더 시도(null)'() {
+    assert.equal(ops.decideRotation([{ turned: 0, orientation: 270, confidence: 3.04 }]), null);
+    assert.equal(ops.decideRotation([{ turned: 0, orientation: null, confidence: null }]), null);
+  },
+  async 'decideRotation: 첫 판정이 틀려도 투표로 바로잡음(1600px 1쪽)'() {
+    const tries = [
+      { turned: 0, orientation: 180, confidence: 0.30 },
+      { turned: 90, orientation: 180, confidence: 7.82 },
+    ];
+    assert.equal(ops.decideRotation(tries), null); // 한 표뿐이면 아직 확정하지 않음
+    tries.push({ turned: 180, orientation: 0, confidence: 1.68 });
+    tries.push({ turned: 270, orientation: 0, confidence: 7.94 });
+    assert.equal(ops.decideRotation(tries), 270);
+  },
+  async 'decideRotation: 두 표가 일치하면 일찍 확정'() {
+    assert.equal(ops.decideRotation([
+      { turned: 0, orientation: 270, confidence: 3.04 },
+      { turned: 90, orientation: 180, confidence: 9.11 },
+    ]), 270);
+  },
+  async 'decideRotation: 의견이 갈리면 판단 불가'() {
+    assert.equal(ops.decideRotation([
+      { turned: 0, orientation: 0, confidence: 4 },
+      { turned: 90, orientation: 0, confidence: 4 },
+      { turned: 180, orientation: 0, confidence: 4 },
+      { turned: 270, orientation: 0, confidence: 4 },
+    ]), null);
+  },
 };
 
 let failed = 0;

@@ -17,8 +17,25 @@ const ZOOM_STEP = 1.25;
 const ZOOM_MIN = 0.08;
 const ZOOM_MAX = 6;
 const HISTORY_MAX = 30;
-const OSD_LONG_SIDE = 1600; // 방향 판별용 이미지의 긴 변(px)
-const OSD_MIN_CONFIDENCE = 2; // 이보다 낮으면 "판단 불가"로 보고 손대지 않음
+const OSD_LONG_SIDE = 2400; // 방향 판별용 그림의 긴 변(px). 1600 이면 한글 시험지 스캔에서 틀림
+
+/** 캔버스를 시계 방향으로 deg(90 단위) 돌린 새 캔버스 */
+function rotateCanvas(src, deg) {
+  const c = document.createElement('canvas');
+  const side = deg % 180 !== 0;
+  c.width = side ? src.height : src.width;
+  c.height = side ? src.width : src.height;
+  const ctx = c.getContext('2d');
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((deg * Math.PI) / 180);
+  ctx.drawImage(src, -src.width / 2, -src.height / 2);
+  return c;
+}
+
+async function canvasPng(canvas) {
+  const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+  return new Uint8Array(await blob.arrayBuffer());
+}
 
 // ---------- 공통 ----------
 const statusEl = document.getElementById('status');
@@ -437,8 +454,8 @@ class Pane {
     });
   }
 
-  /** 쪽 방향 판별. 돌려야 할 각도(시계 방향)와 신뢰도를 돌려준다 */
-  async detectRotation(i) {
+  /** 방향 판별용 그림: 현재 보이는 방향 그대로, 긴 변 OSD_LONG_SIDE px */
+  async renderForOsd(i) {
     const page = await this.pdf.getPage(i + 1);
     const vp1 = page.getViewport({ scale: 1 });
     const viewport = page.getViewport({ scale: OSD_LONG_SIDE / Math.max(vp1.width, vp1.height) });
@@ -449,10 +466,21 @@ class Pane {
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx, viewport }).promise;
-    const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
-    const r = await window.api.detectOrientation(new Uint8Array(await blob.arrayBuffer()));
-    const ok = r.orientation !== null && r.confidence >= OSD_MIN_CONFIDENCE;
-    return { ...r, delta: ok ? ops.correctionFromOsd(r.orientation) : null };
+    return canvas;
+  }
+
+  /** 쪽 방향 판별. 한 번에 확실하지 않으면 그림을 90/180/270 돌려 다시 보고 투표한다 */
+  async detectRotation(i) {
+    const base = await this.renderForOsd(i);
+    if (this.keepOsdImages) this.osdImages.push(base.toDataURL('image/png'));
+    const tries = [];
+    for (const turned of [0, 90, 180, 270]) {
+      const r = await window.api.detectOrientation(await canvasPng(turned ? rotateCanvas(base, turned) : base));
+      tries.push({ turned, ...r });
+      const delta = ops.decideRotation(tries);
+      if (delta !== null) return { delta, tries };
+    }
+    return { delta: null, tries };
   }
 
   autoRotate() {
@@ -660,6 +688,21 @@ window.api.initialFiles().then(openIncoming);
 
 // ---------- 자체 점검 (PDFV_SELFTEST 로 실행했을 때만) ----------
 if (new URLSearchParams(location.search).has('selftest')) {
+  // 실제 파일 진단: OSD 에 넣은 그림과 판정을 그대로 돌려준다
+  window.__diag = async (file) => {
+    const L = panes.left;
+    await L.openPath(file, { ask: false });
+    const before = await ops.getRotations(L.bytes);
+    L.keepOsdImages = true;
+    L.osdImages = [];
+    await L.autoRotate();
+    await panes.right.openPath(file, { ask: false });
+    L.setZoom(0.2);
+    panes.right.setZoom(0.2);
+    await new Promise((r) => setTimeout(r, 1500));
+    return { ok: true, before, after: await ops.getRotations(L.bytes), osd: L.lastOsd, status: statusEl.textContent, images: L.osdImages };
+  };
+
   window.__selftest = async (dir) => {
     const L = panes.left;
     const R = panes.right;

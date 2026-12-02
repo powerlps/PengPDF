@@ -131,8 +131,8 @@ async function getOsdWorker() {
       cacheMethod: 'none',
       gzip: true,
     }).then(async (w) => {
-      // 렌더러가 보내는 그림은 대략 A4 기준 140dpi (긴 변 1600px)
-      await w.setParameters({ user_defined_dpi: '140' });
+      // 렌더러가 보내는 그림은 대략 A4 기준 200dpi (긴 변 2400px)
+      await w.setParameters({ user_defined_dpi: '200' });
       return w;
     }).catch((err) => { osdWorker = null; throw err; });
   }
@@ -151,7 +151,17 @@ async function runSelftest() {
   const fixtures = path.join(__dirname, '..', 'test', 'fixtures');
   let result;
   try {
-    result = await win.webContents.executeJavaScript(`window.__selftest(${JSON.stringify(fixtures)})`);
+    const diag = process.env.PDFV_DIAG;
+    result = await win.webContents.executeJavaScript(diag
+      ? `window.__diag(${JSON.stringify(diag)})`
+      : `window.__selftest(${JSON.stringify(fixtures)})`);
+    if (result && result.images) {
+      await fs.mkdir(out, { recursive: true });
+      for (const [i, url] of result.images.entries()) {
+        await fs.writeFile(path.join(out, `osd-${i + 1}.png`), Buffer.from(url.split(',')[1], 'base64'));
+      }
+      delete result.images;
+    }
   } catch (err) {
     result = { ok: false, error: String(err && err.stack || err) };
   }

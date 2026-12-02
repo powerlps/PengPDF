@@ -77,7 +77,36 @@ export async function movePages(bytes, indices, insertAt) {
   return save(doc);
 }
 
-/** OSD 결과(text 가 시계 방향으로 몇 도 돌아가 있는가) → 바로 세우는 데 필요한 회전량 */
-export function correctionFromOsd(orientationDegrees) {
-  return norm(orientationDegrees);
+// ---------- 쪽 방향 판별 결과 해석 ----------
+export const OSD_SURE = 5; // 한 번의 판별이 이 신뢰도 이상이면 바로 확정
+export const OSD_VOTE_MIN = 6; // 4방향 투표에서 이긴 쪽의 신뢰도 합 최소값
+export const OSD_VOTE_SHARE = 0.6; // 이긴 쪽이 전체 신뢰도 합에서 차지해야 하는 비율
+
+/**
+ * tries: [{ turned, orientation, confidence }]
+ *   turned      = 판별 전에 그림을 시계 방향으로 돌린 각도
+ *   orientation = OSD 가 말한 "이 그림을 시계 방향으로 몇 도 돌려야 바로 서는가" (null = 판단 못함)
+ * 원본 기준 보정 각도 = orientation + turned. 신뢰도를 각도별로 합산해 고른다.
+ * 돌려주는 값: 보정 각도(0/90/180/270) 또는 null(판단 불가)
+ */
+export function decideRotation(tries) {
+  const valid = tries.filter((t) => t.orientation !== null && t.confidence > 0);
+  if (tries.length === 1) {
+    return valid.length && valid[0].confidence >= OSD_SURE ? norm(valid[0].orientation + valid[0].turned) : null;
+  }
+  const score = {};
+  const votes = {};
+  for (const t of valid) {
+    const k = norm(t.orientation + t.turned);
+    score[k] = (score[k] || 0) + t.confidence;
+    votes[k] = (votes[k] || 0) + 1;
+  }
+  const ranked = Object.entries(score).sort((a, b) => b[1] - a[1]);
+  if (!ranked.length) return null;
+  const total = ranked.reduce((sum, [, v]) => sum + v, 0);
+  const [best, bestScore] = ranked[0];
+  if (bestScore < OSD_VOTE_MIN || bestScore / total < OSD_VOTE_SHARE) return null;
+  // 4방향을 다 보기 전에는 같은 답이 두 번 이상 나와야 확정
+  if (tries.length < 4 && votes[best] < 2) return null;
+  return Number(best);
 }
