@@ -78,8 +78,11 @@ export class Strip {
     } finally {
       if (el._task === t) el._task = null;
     }
-    // 새 그림이 다 그려진 뒤에 바꿔 끼운다 → 깜빡임 없음
-    if (gen === this.gen) el.querySelector('.sheet').replaceChildren(canvas);
+    // 새 그림이 다 그려진 뒤에 바꿔 끼운다 → 깜빡임 없음. 그림 위에 얹은 표시(자르기 영역 등)는 그대로 둔다
+    if (gen !== this.gen) return;
+    const sheet = el.querySelector('.sheet');
+    const old = sheet.querySelector(':scope > canvas');
+    if (old) old.replaceWith(canvas); else sheet.prepend(canvas);
   }
 
   /** 보이는 쪽만 [사각형, 쪽 번호] 로 (한 페이지 보기에서는 현재 쪽 하나) */

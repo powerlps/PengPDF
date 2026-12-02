@@ -1,20 +1,10 @@
 // 창 하나: 문서 상태 + 페이지 축소판 + 본문 보기 + 내비게이션 줄
-import * as pdfjs from '../../node_modules/pdfjs-dist/build/pdf.mjs';
+import { openPdf } from './pdfjs.js';
 import * as ops from './pdfops.mjs';
 import { ctx, PX_PER_PT, clamp, baseName, rangesLabel } from './context.js';
 import { applyIcons } from './icons.js';
 import { Strip } from './strip.js';
 import { openPrintDialog, PAPERS } from './print-dialog.js';
-
-const lib = (p) => new URL(`../../node_modules/pdfjs-dist/${p}`, import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = lib('build/pdf.worker.mjs');
-const LOAD_OPTS = {
-  cMapUrl: lib('cmaps/'),
-  cMapPacked: true,
-  standardFontDataUrl: lib('standard_fonts/'),
-  wasmUrl: lib('wasm/'),
-  iccUrl: lib('iccs/'),
-};
 
 const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.66, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6];
 const ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -150,7 +140,7 @@ export class Pane {
     let pdf = null;
     const sizes = [];
     try {
-      pdf = await pdfjs.getDocument({ data: bytes.slice(), ...LOAD_OPTS }).promise;
+      pdf = await openPdf(bytes);
       for (let i = 1; i <= pdf.numPages; i++) {
         const vp = (await pdf.getPage(i)).getViewport({ scale: 1 });
         sizes.push([vp.width, vp.height]);
