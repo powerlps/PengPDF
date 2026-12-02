@@ -98,9 +98,9 @@ ctx.setActive = (p) => {
   refreshToolbar();
 };
 
-ctx.setDual = (on) => {
+ctx.setDual = (on, { remember = true } = {}) => {
   document.body.classList.toggle('dual', on);
-  localStorage.setItem('dual', on ? '1' : '0');
+  if (remember) localStorage.setItem('dual', on ? '1' : '0');
   if (!on && ctx.active === ctx.panes.right) ctx.setActive(ctx.panes.left);
   refreshToolbar();
   ctx.updateWindow();
@@ -178,10 +178,20 @@ async function openIncoming(files) {
   }
 }
 window.api.onOpenFiles(openIncoming);
-window.api.initialFiles().then(openIncoming);
+window.api.initial().then(async ({ files, docs, single }) => {
+  // 추출 창 등은 1단 보기로 시작 (사용자 설정은 건드리지 않음)
+  if (single) ctx.setDual(false, { remember: false });
+  for (const d of docs) await ctx.panes.left.openUnsaved(d.bytes, d.name);
+  if (docs.length) ctx.status('추출한 쪽으로 만든 새 문서입니다. 저장하면 파일 이름을 정합니다.');
+  await openIncoming(files);
+});
 
 // ---------- 자체 점검 (PDFV_SELFTEST 로 실행했을 때만) ----------
 if (new URLSearchParams(location.search).has('selftest')) {
+  window.__state = () => {
+    const L = ctx.panes.left;
+    return { name: L.name, count: L.count, dirty: L.dirty, path: L.path, suggested: L.suggestedPath, dual: document.body.classList.contains('dual') };
+  };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // 실제 파일 진단: OSD 에 넣은 그림과 판정을 그대로 돌려준다
@@ -237,6 +247,11 @@ if (new URLSearchParams(location.search).has('selftest')) {
     await R.undo();
     check('되돌리기', names(R), ['B1', 'A1', 'B2', 'B3', 'A2', 'A4']);
     check('오른쪽 변경 표시', R.dirty, true);
+
+    // 추출 → 새 창 (확인은 main 이 새 창 상태를 읽어서 함)
+    L.setSelection([0, 2]);
+    await L.extract();
+    check('추출해도 원본은 그대로', [names(L), L.dirty], [['A1', 'A2', 'A3', 'A4', 'A5'], false]);
 
     // 선택이 없으면 현재 쪽에 적용
     L.setSelection([]);

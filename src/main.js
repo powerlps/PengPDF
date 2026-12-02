@@ -5,9 +5,13 @@ const fs = require('node:fs/promises');
 
 const SELFTEST_OUT = process.env.PDFV_SELFTEST || '';
 const selftestLog = [];
-let win = null;
-let dirty = false;
-let pendingFiles = [];
+let firstWin = null; // 자체 점검을 돌리는 첫 창
+// webContents.id → { win, dirty, pending: { files, docs, single } }
+const windows = new Map();
+let startupFiles = [];
+
+const stateOf = (e) => windows.get(e.sender.id);
+const winOf = (e) => BrowserWindow.fromWebContents(e.sender);
 
 // ---------- 시작 인자로 받은 PDF (탐색기 더블클릭 / "연결 프로그램") ----------
 function pdfArgs(argv) {
@@ -19,21 +23,27 @@ if (!SELFTEST_OUT && !app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', (_e, argv) => {
     const files = pdfArgs(argv);
-    if (!win) return;
+    const win = BrowserWindow.getFocusedWindow() || firstWin || [...windows.values()].map((s) => s.win)[0];
+    if (!win) { createWindow({ files }); return; }
     if (win.isMinimized()) win.restore();
     win.focus();
     if (files.length) win.webContents.send('app:open-files', files);
   });
 }
 
-function createWindow() {
-  win = new BrowserWindow({
-    width: 1400,
-    height: 900,
+/**
+ * 창 만들기. files: 열 PDF 경로, docs: 저장 안 된 새 문서 [{ name, bytes }], single: 1단 보기로 시작
+ */
+function createWindow({ files = [], docs = [], single = false } = {}) {
+  const parent = BrowserWindow.getFocusedWindow();
+  const win = new BrowserWindow({
+    width: parent ? parent.getBounds().width : 1400,
+    height: parent ? parent.getBounds().height : 900,
+    ...(parent ? { x: parent.getBounds().x + 32, y: parent.getBounds().y + 32 } : {}),
     minWidth: 800,
     minHeight: 500,
     title: 'PDF 뷰어',
-    backgroundColor: '#2b2d31',
+    backgroundColor: '#d4d4d4',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -41,6 +51,9 @@ function createWindow() {
       sandbox: true,
     },
   });
+  const id = win.webContents.id;
+  const state = { win, dirty: false, pending: { files, docs, single } };
+  windows.set(id, state);
   Menu.setApplicationMenu(null);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: SELFTEST_OUT ? { selftest: '1' } : {} });
 
@@ -54,7 +67,7 @@ function createWindow() {
   });
 
   win.on('close', (e) => {
-    if (!dirty || SELFTEST_OUT) return;
+    if (!state.dirty || SELFTEST_OUT) return;
     const r = dialog.showMessageBoxSync(win, {
       type: 'warning',
       buttons: ['저장하지 않고 닫기', '취소'],
@@ -65,12 +78,17 @@ function createWindow() {
     });
     if (r !== 0) e.preventDefault();
   });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => {
+    windows.delete(id);
+    if (win === firstWin) firstWin = null;
+  });
 
-  if (SELFTEST_OUT) {
+  if (SELFTEST_OUT && !firstWin) {
     win.webContents.on('console-message', (e) => selftestLog.push(`[${e.level}] ${e.message}`));
     win.webContents.once('did-finish-load', runSelftest);
   }
+  if (!firstWin) firstWin = win;
+  return win;
 }
 
 // ---------- 파일 ----------
@@ -81,8 +99,8 @@ async function readPdf(filePath) {
   return { path: filePath, name: path.basename(filePath), bytes: new Uint8Array(data) };
 }
 
-ipcMain.handle('file:open-dialog', async () => {
-  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: PDF_FILTER });
+ipcMain.handle('file:open-dialog', async (e) => {
+  const r = await dialog.showOpenDialog(winOf(e), { properties: ['openFile'], filters: PDF_FILTER });
   if (r.canceled || !r.filePaths.length) return null;
   return readPdf(r.filePaths[0]);
 });
@@ -97,24 +115,36 @@ ipcMain.handle('file:save', async (_e, { filePath, bytes }) => {
   return { path: filePath, name: path.basename(filePath) };
 });
 
-ipcMain.handle('file:save-as', async (_e, { defaultPath, bytes }) => {
-  const r = await dialog.showSaveDialog(win, { defaultPath, filters: PDF_FILTER });
+ipcMain.handle('file:save-as', async (e, { defaultPath, bytes }) => {
+  const r = await dialog.showSaveDialog(winOf(e), { defaultPath, filters: PDF_FILTER });
   if (r.canceled || !r.filePath) return null;
   await fs.writeFile(r.filePath, bytes);
   return { path: r.filePath, name: path.basename(r.filePath) };
 });
 
-ipcMain.handle('app:initial-files', () => {
-  const files = pendingFiles;
-  pendingFiles = [];
-  return files;
+// 창이 처음 뜰 때 열어야 할 것: 첫 창은 시작 인자 파일, 새 창은 넘겨받은 문서
+ipcMain.handle('app:initial', (e) => {
+  const st = stateOf(e);
+  if (!st) return { files: [], docs: [], single: false };
+  const init = st.pending;
+  st.pending = { files: [], docs: [], single: false };
+  if (st.win === firstWin && startupFiles.length) {
+    init.files = [...startupFiles, ...init.files];
+    startupFiles = [];
+  }
+  return init;
 });
 
-ipcMain.on('app:set-dirty', (_e, value) => { dirty = !!value; });
-ipcMain.on('app:set-title', (_e, title) => { if (win) win.setTitle(title); });
+// 추출한 쪽 등 저장 안 된 문서를 새 창으로 (Acrobat 의 "페이지 추출" 동작)
+ipcMain.handle('app:open-doc-window', (_e, { name, bytes }) => {
+  createWindow({ docs: [{ name, bytes }], single: true });
+});
 
-ipcMain.handle('app:confirm', async (_e, { message, buttons }) => {
-  const r = await dialog.showMessageBox(win, { type: 'question', message, buttons, defaultId: 0, cancelId: buttons.length - 1 });
+ipcMain.on('app:set-dirty', (e, value) => { const st = stateOf(e); if (st) st.dirty = !!value; });
+ipcMain.on('app:set-title', (e, title) => { const w = winOf(e); if (w) w.setTitle(title); });
+
+ipcMain.handle('app:confirm', async (e, { message, buttons }) => {
+  const r = await dialog.showMessageBox(winOf(e), { type: 'question', message, buttons, defaultId: 0, cancelId: buttons.length - 1 });
   return r.response;
 });
 
@@ -146,7 +176,23 @@ ipcMain.handle('osd:detect', async (_e, png) => {
 });
 
 // ---------- 자체 점검 (PDFV_SELFTEST=출력폴더) ----------
+/** 첫 창이 아닌 창들의 상태 (추출 창 확인용) */
+async function otherWindowStates() {
+  const others = [...windows.values()].map((s) => s.win).filter((w) => w !== firstWin);
+  const states = [];
+  for (const w of others) {
+    let st = null;
+    for (let k = 0; k < 50 && !(st && st.count); k++) {
+      await new Promise((r) => setTimeout(r, 200));
+      st = await w.webContents.executeJavaScript('window.__state ? window.__state() : null').catch(() => null);
+    }
+    states.push({ ...st, title: w.getTitle() });
+  }
+  return { others, states };
+}
+
 async function runSelftest() {
+  const win = firstWin;
   const out = SELFTEST_OUT;
   const fixtures = path.join(__dirname, '..', 'test', 'fixtures');
   let result;
@@ -155,6 +201,19 @@ async function runSelftest() {
     result = await win.webContents.executeJavaScript(diag
       ? `window.__diag(${JSON.stringify(diag)})`
       : `window.__selftest(${JSON.stringify(fixtures)})`);
+    if (!process.env.PDFV_DIAG && result && result.checks) {
+      const { others, states } = await otherWindowStates();
+      const ex = states[0] || {};
+      const exp = { windows: 1, name: 'labeled-a_p1,3.pdf', count: 2, dirty: true, path: null, dual: false,
+        suggested: path.join(__dirname, '..', 'test', 'fixtures', 'labeled-a_p1,3.pdf') };
+      const act = { windows: states.length, name: ex.name, count: ex.count, dirty: ex.dirty, path: ex.path, dual: ex.dual, suggested: ex.suggested };
+      result.checks.push({ label: '추출 → 새 창에 저장 안 된 문서로 열림', ok: JSON.stringify(act) === JSON.stringify(exp), actual: act, expected: exp });
+      result.ok = result.ok && result.checks[result.checks.length - 1].ok;
+      if (others[0]) {
+        await fs.mkdir(out, { recursive: true });
+        await fs.writeFile(path.join(out, 'selftest-extract.png'), (await others[0].webContents.capturePage()).toPNG());
+      }
+    }
     if (result && result.images) {
       await fs.mkdir(out, { recursive: true });
       for (const [i, url] of result.images.entries()) {
@@ -179,7 +238,7 @@ async function runSelftest() {
 }
 
 app.whenReady().then(() => {
-  pendingFiles = pdfArgs(process.argv);
+  startupFiles = pdfArgs(process.argv);
   createWindow();
 });
 

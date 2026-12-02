@@ -181,7 +181,7 @@ export class Pane {
 
   async unload() {
     if (this.pdf) this.pdf.loadingTask.destroy();
-    Object.assign(this, { bytes: null, path: null, name: '', dirty: false, pdf: null, sizes: [], current: 0 });
+    Object.assign(this, { bytes: null, path: null, name: '', dirty: false, pdf: null, sizes: [], current: 0, suggestedPath: null });
     this.selected.clear();
     this.history = [];
     this.rebuild();
@@ -316,6 +316,7 @@ export class Pane {
 
   async setNewDocument(bytes, meta) {
     this.history = [];
+    this.suggestedPath = null;
     await this.load(bytes, { ...meta, dirty: false, keepView: false });
   }
 
@@ -370,7 +371,7 @@ export class Pane {
   saveAs() {
     return ctx.task('저장', async () => {
       if (!this.count) throw new Error('쪽이 하나도 없는 PDF 는 저장할 수 없습니다');
-      const r = await window.api.saveAs(this.path || `${baseName(this.name)}.pdf`, this.bytes);
+      const r = await window.api.saveAs(this.path || this.suggestedPath || `${baseName(this.name)}.pdf`, this.bytes);
       if (!r) return;
       Object.assign(this, { path: r.path, name: r.name, dirty: false });
       ctx.refresh();
@@ -444,14 +445,25 @@ export class Pane {
     return this.other.dropPages(this, t, this.other.count);
   }
 
+  /** Acrobat 처럼: 고른 쪽만 담은 저장 안 된 새 문서를 새 창에 연다 */
   extract() {
     return ctx.task('추출', async () => {
       const t = this.targets;
       if (!t.length) return;
       const bytes = await ops.extractPages(this.bytes, t);
-      const r = await window.api.saveAs(`${baseName(this.name)}_p${rangesLabel(t)}.pdf`, bytes);
-      if (r) ctx.status(`${t.length}쪽을 추출해 저장했습니다: ${r.path}`);
+      const name = `${baseName(this.name)}_p${rangesLabel(t)}.pdf`;
+      // 저장할 때 원본과 같은 폴더를 제안하도록 경로째 넘긴다
+      const dir = this.path ? this.path.replace(/[^\\/]+$/, '') : '';
+      await window.api.openDocWindow(`${dir}${name}`, bytes);
+      ctx.status(`${rangesLabel(t)}쪽을 추출해 새 창에 열었습니다. (저장 전)`);
     });
+  }
+
+  /** 저장 안 된 새 문서로 열기 (추출 창). suggested: 저장할 때 제안할 경로(폴더 포함 가능) */
+  async openUnsaved(bytes, suggested) {
+    this.history = [];
+    this.suggestedPath = suggested;
+    await this.load(bytes, { path: null, name: suggested.replace(/^.*[\\/]/, ''), dirty: true, keepView: false });
   }
 
   /** 방향 판별용 그림: 현재 보이는 방향 그대로, 긴 변 OSD_LONG_SIDE px */
@@ -518,7 +530,7 @@ export class Pane {
       { label: '자동 회전', icon: 'autoRotate', run: () => this.autoRotate(), disabled: !n },
       '-',
       { label: `${this.side === 'left' ? '오른쪽' : '왼쪽'} 문서로 보내기`, icon: this.side === 'left' ? 'sendRight' : 'sendLeft', run: () => this.send(), disabled: !n },
-      { label: '새 파일로 추출…', icon: 'extract', run: () => this.extract(), disabled: !n },
+      { label: '추출 (새 창)', icon: 'extract', run: () => this.extract(), disabled: !n },
       '-',
       { label: '삭제', icon: 'delete', run: () => this.remove(), disabled: !n },
       { label: '모두 선택', icon: 'selectAll', run: () => this.setSelection([...Array(this.count).keys()]) },
