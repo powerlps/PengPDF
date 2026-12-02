@@ -166,6 +166,34 @@ async function readPdf(filePath) {
   return { path: filePath, name: path.basename(filePath), bytes: new Uint8Array(data) };
 }
 
+/** 파일 정보만 (내용은 필요한 부분만 file:read-range 로 읽는다). stamp 는 파일이 바뀌었는지 확인용 */
+async function pdfInfo(filePath) {
+  const st = await fs.stat(filePath);
+  if (!st.isFile()) throw new Error('파일이 아닙니다');
+  rememberOpenDir(filePath);
+  return { path: filePath, name: path.basename(filePath), size: st.size, stamp: `${st.size}:${st.mtimeMs}` };
+}
+
+/** 파일의 [begin, end) 부분. 연 뒤에 파일이 바뀌었으면 거절 (다른 내용이 섞이지 않도록) */
+async function readRange(filePath, begin, end, stamp) {
+  const fh = await fs.open(filePath, 'r');
+  try {
+    const st = await fh.stat();
+    if (`${st.size}:${st.mtimeMs}` !== stamp) throw new Error('파일이 연 뒤에 바뀌었습니다. 다시 열어 주세요');
+    const len = Math.max(0, Math.min(end, st.size) - begin);
+    const buf = Buffer.alloc(len);
+    let off = 0;
+    while (off < len) {
+      const { bytesRead } = await fh.read(buf, off, len - off, begin + off);
+      if (!bytesRead) break;
+      off += bytesRead;
+    }
+    return new Uint8Array(buf.buffer, buf.byteOffset, off);
+  } finally {
+    await fh.close();
+  }
+}
+
 ipcMain.handle('file:open-dialog', async (e) => {
   const r = await dialog.showOpenDialog(winOf(e), {
     defaultPath: await openDialogDir(),
@@ -173,10 +201,12 @@ ipcMain.handle('file:open-dialog', async (e) => {
     filters: PDF_FILTER,
   });
   if (r.canceled || !r.filePaths.length) return null;
-  return readPdf(r.filePaths[0]);
+  return pdfInfo(r.filePaths[0]);
 });
 
 ipcMain.handle('file:read', (_e, filePath) => readPdf(filePath));
+ipcMain.handle('file:info', (_e, filePath) => pdfInfo(filePath));
+ipcMain.handle('file:read-range', (_e, { filePath, begin, end, stamp }) => readRange(filePath, begin, end, stamp));
 
 ipcMain.handle('file:save', async (_e, { filePath, bytes }) => {
   // 임시 파일에 쓰고 바꿔치기 → 쓰는 도중 실패해도 원본이 깨지지 않음

@@ -60,7 +60,7 @@ toolbar.addEventListener('click', (e) => {
 function refreshToolbar() {
   const p = ctx.active;
   if (!p) return;
-  const has = p.bytes !== null;
+  const has = p.hasDoc;
   const n = p.count;
   const t = p.targets.length;
   const off = (k, cond) => { tb[k].disabled = ctx.busy || cond; };
@@ -92,7 +92,7 @@ ctx.refresh = () => {
 };
 
 ctx.updateWindow = () => {
-  const label = (p) => (p.bytes ? `${p.dirty ? '* ' : ''}${p.label}` : '');
+  const label = (p) => (p.hasDoc ? `${p.dirty ? '* ' : ''}${p.label}` : '');
   const dual = document.body.classList.contains('dual');
   const names = [label(ctx.panes.left), dual ? label(ctx.panes.right) : ''].filter(Boolean);
   window.api.setTitle(names.length ? `${names.join('  |  ')} - PengPDF` : 'PengPDF');
@@ -184,12 +184,13 @@ document.addEventListener('keydown', (e) => {
 async function openIncoming(files) {
   for (const f of files) {
     const { left, right } = ctx.panes;
-    const target = !left.bytes ? left : (!right.bytes ? right : ctx.active);
+    const target = !left.hasDoc ? left : (!right.hasDoc ? right : ctx.active);
     if (target === right) ctx.setDual(true);
     await target.openPath(f);
   }
 }
 window.api.onOpenFiles(openIncoming);
+window.addEventListener('pdf-read-error', (e) => ctx.status(`파일 읽기 실패: ${e.detail}`, 'error'));
 window.api.onPrintProgress((done, total) => ctx.status(`인쇄 준비 중… ${done}/${total}쪽`, 'busy'));
 window.api.initial().then(async ({ files, docs, single }) => {
   // 추출 창 등은 1단 보기로 시작 (사용자 설정은 건드리지 않음)
@@ -217,13 +218,12 @@ if (new URLSearchParams(location.search).has('selftest')) {
 
   // 큰 파일 여는 시간 재기 (PDFV_PERF=파일): 단계별 시간(ms)
   window.__perf = async (file) => {
-    const { openPdf } = await import('./pdfjs.js');
+    const { openPdfFile } = await import('./pdfjs.js');
     const t = [];
     let t0 = performance.now();
     const lap = (label) => { const n = performance.now(); t.push([label, Math.round(n - t0)]); t0 = n; };
-    const f = await window.api.readFile(file); lap(`파일 읽기+전달(${Math.round(f.bytes.length / 1e6)}MB)`);
-    const copy = f.bytes.slice(); lap('바이트 복사');
-    const pdf = await openPdf(copy); lap(`pdf.js 열기(${pdf.numPages}쪽)`);
+    const f = await window.api.fileInfo(file); lap(`파일 정보(${Math.round(f.size / 1e6)}MB)`);
+    const pdf = await openPdfFile(f); lap(`pdf.js 열기·필요한 부분만(${pdf.numPages}쪽)`);
     for (let i = 1; i <= pdf.numPages; i++) await pdf.getPage(i);
     lap('모든 쪽 크기(순서대로)');
     await pdf.loadingTask.destroy();
@@ -283,6 +283,7 @@ if (new URLSearchParams(location.search).has('selftest')) {
     const last = hops[hops.length - 1];
     await firstCanvasAt(L.main, last);
     t.push([`빠르게 5번 건너뛴 뒤 ${last + 1}쪽 본문 그림`, Math.round(performance.now() - s2)]);
+    t.push(['전체 바이트 읽음?', L.bytes ? 1 : 0]);
     return { ok: true, timings: t, memMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
   };
 
@@ -291,13 +292,13 @@ if (new URLSearchParams(location.search).has('selftest')) {
     const L = ctx.panes.left;
     ctx.setDual(true);
     await L.openPath(file, { ask: false });
-    const before = await ops.getRotations(L.bytes);
+    const before = await ops.getRotations(await L.getBytes());
     L.keepOsdImages = true;
     L.osdImages = [];
     await L.autoRotate();
     await ctx.panes.right.openPath(file, { ask: false });
     await wait(1500);
-    return { ok: true, before, after: await ops.getRotations(L.bytes), osd: L.lastOsd, status: statusEl.textContent, images: L.osdImages };
+    return { ok: true, before, after: await ops.getRotations(await L.getBytes()), osd: L.lastOsd, status: statusEl.textContent, images: L.osdImages };
   };
 
   // 두 번째 화면: 왼쪽은 닫고(빈 창) 2단, 오른쪽 축소판 메뉴 열기
@@ -397,7 +398,7 @@ if (new URLSearchParams(location.search).has('selftest')) {
     L.goTo(2, { instant: true });
     check('쪽 이동 → 현재 쪽', L.current, 2);
     await L.rotate(90);
-    check('선택 없이 회전 → 현재 쪽만', await ops.getRotations(L.bytes), [0, 0, 90, 0, 0]);
+    check('선택 없이 회전 → 현재 쪽만', await ops.getRotations(await L.getBytes()), [0, 0, 90, 0, 0]);
     check('회전 후에도 현재 쪽 유지', L.current, 2);
     await L.undo();
 
@@ -454,7 +455,7 @@ if (new URLSearchParams(location.search).has('selftest')) {
     L.dirty = false;
     await L.openPath(fx('rotated-scan.pdf'), { ask: false });
     await L.autoRotate();
-    check('자동 회전 결과(/Rotate)', await ops.getRotations(L.bytes), [0, 90, 180, 270]);
+    check('자동 회전 결과(/Rotate)', await ops.getRotations(await L.getBytes()), [0, 90, 180, 270]);
     // 세로·가로 쪽이 섞인 문서: 한 페이지 + 쪽 맞춤에서 쪽을 넘겨도 늘 꼭 맞아야 함
     L.setViewMode('single');
     L.setZoom('page');
@@ -567,14 +568,14 @@ if (new URLSearchParams(location.search).has('selftest')) {
       q('#cd-ok').click();
       await wait(800);
       check('확인 → 자른 쪽 크기(화면 방향)', [near(L.sizes[1][0], 842 * 0.8, 1), near(L.sizes[1][1], 595 * 0.5, 1)], [true, true]);
-      const bx = (await ops.getPageBoxes(L.bytes))[1];
+      const bx = (await ops.getPageBoxes(await L.getBytes()))[1];
       check('자른 쪽 여백(화면 방향, 회전 90° 쪽)', ['top', 'bottom', 'left', 'right'].map((k) => near(bx.crop[k], { top: 119, bottom: 178.5, left: 84.2, right: 84.2 }[k], 1)), [true, true, true, true]);
       check('자르기 뒤 도구 꺼짐·변경 표시', [L.cropping, L.dirty], [false, true]);
       await L.undo();
       check('되돌리기 → 원래 크기', [near(L.sizes[1][0], 842, 1), near(L.sizes[1][1], 595, 1)], [true, true]);
 
       // 흰 여백 제거 (1쪽: 글이 왼쪽 50pt, 위 60pt 부근부터)
-      const pending = openCropDialog(L, { page: 0, boxes: await ops.getPageBoxes(L.bytes), margins: { top: 0, right: 0, bottom: 0, left: 0 } });
+      const pending = openCropDialog(L, { page: 0, boxes: await ops.getPageBoxes(await L.getBytes()), margins: { top: 0, right: 0, bottom: 0, left: 0 } });
       await wait(800);
       q('#cd-white').click();
       await wait(800);
@@ -592,6 +593,28 @@ if (new URLSearchParams(location.search).has('selftest')) {
       L.startCrop();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       check('Esc → 자르기 도구 꺼짐', L.cropping, false);
+    }
+
+    // 필요한 부분만 읽기: 파일로 연 문서는 전체를 읽지 않다가, 편집할 때 읽는다
+    {
+      const dirOut = p1.saved.replace(/[^\\/]+$/, '');
+      const tmp = `${dirOut}range-test.pdf`;
+      const original = await (await window.api.readFile(fx('labeled-a.pdf'))).bytes;
+      await window.api.save(tmp, original);
+      R.dirty = false;
+      await R.openPath(tmp, { ask: false });
+      check('파일로 열면 전체를 읽지 않음', [R.bytes === null, !!R.src, R.count], [true, true, 5]);
+      await R.rotate(90);
+      check('편집하면 전체를 읽고 메모리 문서로', [R.bytes !== null, R.src, (await ops.getRotations(await R.getBytes()))[0]], [true, null, 90]);
+      await R.undo();
+      check('되돌리기 → 원래 문서', [(await ops.getRotations(await R.getBytes()))[0], R.count], [0, 5]);
+      // 연 뒤에 파일이 바뀌면 거절 (다른 내용이 섞이지 않도록)
+      await R.openPath(tmp, { ask: false });
+      await window.api.save(tmp, await ops.deletePages(original, [0]));
+      let err = '';
+      try { await R.getBytes(); } catch (e2) { err = e2.message; }
+      check('연 뒤에 파일이 바뀌면 거절', /바뀌었습니다/.test(err), true);
+      R.dirty = false;
     }
 
     // 인쇄 결과를 오른쪽 창에 열어 화면으로 확인

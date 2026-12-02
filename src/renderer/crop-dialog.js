@@ -55,7 +55,7 @@ export async function openCropDialog(pane, { page, boxes, margins, targets = [pa
   let previewPdf = null;
   let inkCanvas = null; // 흰 여백 찾기용 (조금 더 크게)
   const previewReady = (async () => {
-    previewPdf = await openPdf(await ops.uncroppedPage(pane.bytes, page));
+    previewPdf = await openPdf(await ops.uncroppedPage(await pane.getBytes(), page));
     const p = await previewPdf.getPage(1);
     const render = async (scalePx) => {
       // 자르기 없는 쪽이므로 배율 1 의 크기가 곧 미디어 상자(화면 방향)

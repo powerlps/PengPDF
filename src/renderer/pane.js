@@ -1,5 +1,5 @@
 // 창 하나: 문서 상태 + 페이지 축소판 + 본문 보기 + 내비게이션 줄
-import { openPdf } from './pdfjs.js';
+import { openPdf, openPdfFile } from './pdfjs.js';
 import * as ops from './pdfops.mjs';
 import { ctx, PX_PER_PT, clamp, baseName, rangesLabel } from './context.js';
 import { applyIcons } from './icons.js';
@@ -54,7 +54,8 @@ export class Pane {
     this.thumbs = new Strip(this, $('.thumbs'), 'thumb');
     this.main = new Strip(this, $('.main'), 'main');
 
-    this.bytes = null; // null = 문서 없음
+    this.bytes = null; // 문서 전체 바이트 (파일에서 연 문서는 필요할 때까지 읽지 않음)
+    this.src = null; // 파일에서 열고 아직 바꾸지 않은 문서: { path, size, stamp } — 필요한 부분만 읽는다
     this.path = null;
     this.name = '';
     this.dirty = false;
@@ -77,6 +78,22 @@ export class Pane {
 
     this.bindEvents();
     this.refresh();
+  }
+
+  /** 문서가 열려 있음 (빈 0쪽 문서 포함) */
+  get hasDoc() { return this.bytes !== null || this.src !== null; }
+
+  /** 문서 전체 바이트: 파일에서 열어 아직 안 읽었으면 지금 읽는다 (편집·저장·인쇄·추출용) */
+  async getBytes() {
+    if (this.bytes) return this.bytes;
+    if (!this.src) return null;
+    const src = this.src;
+    if (src.size > 50e6) ctx.status(`파일 전체를 읽는 중… (${Math.round(src.size / 1e6)}MB)`, 'busy');
+    const f = await window.api.readFile(src.path);
+    const info = await window.api.fileInfo(src.path);
+    if (info.stamp !== src.stamp) throw new Error('파일이 연 뒤에 바뀌었습니다. 다시 열어 주세요');
+    if (this.src === src) this.bytes = f.bytes;
+    return f.bytes;
   }
 
   get other() { return this === ctx.panes.left ? ctx.panes.right : ctx.panes.left; }
@@ -141,11 +158,14 @@ export class Pane {
   }
 
   // ---------- 문서 불러오기 / 표시 ----------
-  async load(bytes, { path = this.path, name = this.name, dirty = false, keepView = false, select = [], current = this.current } = {}) {
+  /** input: 바이트, 또는 { src } (파일에서 필요한 부분만 읽기) */
+  async load(input, { path = this.path, name = this.name, dirty = false, keepView = false, select = [], current = this.current } = {}) {
+    const src = input instanceof Uint8Array ? null : input.src;
+    let bytes = src ? null : input;
     let pdf = null;
     const sizes = [];
     try {
-      pdf = await openPdf(bytes);
+      pdf = src ? await openPdfFile(src) : await openPdf(bytes);
       for (let i = 1; i <= pdf.numPages; i++) {
         const vp = (await pdf.getPage(i)).getViewport({ scale: 1 });
         sizes.push([vp.width, vp.height]);
@@ -153,6 +173,7 @@ export class Pane {
     } catch (err) {
       // 0쪽 문서는 pdf.js 가 열지 못하므로 pdf-lib 로 확인
       if (pdf) pdf.loadingTask.destroy();
+      if (src) bytes = (await window.api.readFile(src.path)).bytes;
       if ((await ops.pageCount(bytes).catch(() => -1)) !== 0) throw err;
       pdf = null;
     }
@@ -161,7 +182,7 @@ export class Pane {
     const thumbTop = this.thumbs.el.scrollTop;
     const old = this.pdf;
     this.queue.reset();
-    Object.assign(this, { bytes, path, name, dirty, pdf, sizes });
+    Object.assign(this, { bytes, src, path, name, dirty, pdf, sizes });
     this.selected = new Set(select.filter((i) => i < sizes.length));
     this.anchor = select.length ? select[0] : null;
     this.current = keepView ? clamp(current, 0, Math.max(0, sizes.length - 1)) : 0;
@@ -180,7 +201,7 @@ export class Pane {
   }
 
   rebuild() {
-    this.root.classList.toggle('has-doc', this.bytes !== null);
+    this.root.classList.toggle('has-doc', this.hasDoc);
     this.root.classList.toggle('has-pages', this.count > 0);
     this.computeZoom();
     this.thumbs.build();
@@ -192,7 +213,7 @@ export class Pane {
   async unload() {
     this.endCrop();
     if (this.pdf) this.pdf.loadingTask.destroy();
-    Object.assign(this, { bytes: null, path: null, name: '', dirty: false, pdf: null, sizes: [], current: 0, suggestedPath: null });
+    Object.assign(this, { bytes: null, src: null, path: null, name: '', dirty: false, pdf: null, sizes: [], current: 0, suggestedPath: null });
     this.selected.clear();
     this.history = [];
     this.rebuild();
@@ -306,7 +327,7 @@ export class Pane {
 
   // ---------- 상태 표시 ----------
   refresh() {
-    const has = this.bytes !== null;
+    const has = this.hasDoc;
     const n = this.count;
     this.nameEl.textContent = has ? this.label : '문서 없음';
     this.nameEl.title = this.path || '';
@@ -346,7 +367,7 @@ export class Pane {
   // ---------- 편집 (되돌리기 기록 포함) ----------
   async edit(newBytes, { select = [], current = this.current } = {}) {
     if (newBytes === this.bytes) return;
-    this.history.push({ bytes: this.bytes, path: this.path, name: this.name, dirty: this.dirty });
+    this.history.push({ bytes: this.bytes, src: this.src, path: this.path, name: this.name, dirty: this.dirty });
     if (this.history.length > HISTORY_MAX) this.history.shift();
     await this.load(newBytes, { dirty: true, keepView: true, select, current });
   }
@@ -357,10 +378,15 @@ export class Pane {
     return r === 0;
   }
 
-  async setNewDocument(bytes, meta) {
+  async setNewDocument(input, meta) {
     this.history = [];
     this.suggestedPath = null;
-    await this.load(bytes, { ...meta, dirty: false, keepView: false });
+    await this.load(input, { ...meta, dirty: false, keepView: false });
+  }
+
+  /** 파일 열기: 전체를 읽지 않고 필요한 부분만 */
+  async openFileInfo(info) {
+    await this.setNewDocument({ src: { path: info.path, size: info.size, stamp: info.stamp } }, { path: info.path, name: info.name });
   }
 
   // ---------- 동작 ----------
@@ -369,7 +395,7 @@ export class Pane {
       if (!(await this.confirmDiscard())) return;
       const f = await window.api.openDialog();
       if (!f) return;
-      await this.setNewDocument(f.bytes, f);
+      await this.openFileInfo(f);
       ctx.status(`열었습니다: ${f.path}`);
     });
   }
@@ -377,8 +403,8 @@ export class Pane {
   openPath(filePath, { ask = true } = {}) {
     return ctx.task('열기', async () => {
       if (ask && !(await this.confirmDiscard())) return;
-      const f = await window.api.readFile(filePath);
-      await this.setNewDocument(f.bytes, f);
+      const f = await window.api.fileInfo(filePath);
+      await this.openFileInfo(f);
       ctx.status(`열었습니다: ${f.path}`);
     });
   }
@@ -403,7 +429,7 @@ export class Pane {
     if (!this.path) return this.saveAs();
     return ctx.task('저장', async () => {
       if (!this.count) throw new Error('쪽이 하나도 없는 PDF 는 저장할 수 없습니다');
-      await window.api.save(this.path, this.bytes);
+      await window.api.save(this.path, await this.getBytes());
       this.dirty = false;
       ctx.refresh();
       ctx.updateWindow();
@@ -414,7 +440,7 @@ export class Pane {
   saveAs() {
     return ctx.task('저장', async () => {
       if (!this.count) throw new Error('쪽이 하나도 없는 PDF 는 저장할 수 없습니다');
-      const r = await window.api.saveAs(this.path || this.suggestedPath || `${baseName(this.name)}.pdf`, this.bytes);
+      const r = await window.api.saveAs(this.path || this.suggestedPath || `${baseName(this.name)}.pdf`, await this.getBytes());
       if (!r) return;
       Object.assign(this, { path: r.path, name: r.name, dirty: false });
       ctx.refresh();
@@ -427,7 +453,7 @@ export class Pane {
     return ctx.task('회전', async () => {
       const t = this.targets;
       if (!t.length) return;
-      await this.edit(await ops.rotatePages(this.bytes, Object.fromEntries(t.map((i) => [i, delta]))), { select: this.selection });
+      await this.edit(await ops.rotatePages(await this.getBytes(), Object.fromEntries(t.map((i) => [i, delta]))), { select: this.selection });
       ctx.status(`${rangesLabel(t)}쪽을 ${delta > 0 ? '오른쪽' : '왼쪽'}으로 돌렸습니다.`);
     });
   }
@@ -437,7 +463,7 @@ export class Pane {
       const t = this.targets;
       if (!t.length) return;
       const current = this.current - t.filter((i) => i < this.current).length;
-      await this.edit(await ops.deletePages(this.bytes, t), { current });
+      await this.edit(await ops.deletePages(await this.getBytes(), t), { current });
       ctx.status(`${rangesLabel(t)}쪽을 삭제했습니다. (Ctrl+Z 로 되돌리기)`);
     });
   }
@@ -446,12 +472,13 @@ export class Pane {
     return ctx.task('되돌리기', async () => {
       const prev = this.history.pop();
       if (!prev) { ctx.status('되돌릴 작업이 없습니다.'); return; }
-      if (prev.bytes === null) {
+      if (prev.bytes === null && prev.src === null) {
         const history = this.history;
         await this.unload();
         this.history = history;
       } else {
-        await this.load(prev.bytes, { path: prev.path, name: prev.name, dirty: prev.dirty, keepView: true });
+        // 바이트가 있으면 그것으로 (원래 파일은 그 뒤 저장으로 바뀌었을 수 있다)
+        await this.load(prev.bytes || { src: prev.src }, { path: prev.path, name: prev.name, dirty: prev.dirty, keepView: true });
       }
       ctx.status('되돌렸습니다.');
     });
@@ -461,7 +488,7 @@ export class Pane {
   dropPages(from, indices, at) {
     return ctx.task(from === this ? '쪽 이동' : '쪽 복사', async () => {
       if (from === this) {
-        const moved = await ops.movePages(this.bytes, indices, at);
+        const moved = await ops.movePages(await this.getBytes(), indices, at);
         if (moved === this.bytes) return;
         const newAt = at - indices.filter((i) => i < at).length;
         const select = indices.map((_, k) => newAt + k);
@@ -470,9 +497,9 @@ export class Pane {
         ctx.status(`${indices.length}쪽을 ${newAt + 1}번째 자리로 옮겼습니다.`);
         return;
       }
-      if (this.bytes === null) await this.load(await ops.createEmpty(), { path: null, name: '새 PDF' });
+      if (!this.hasDoc) await this.load(await ops.createEmpty(), { path: null, name: '새 PDF' });
       const insertAt = Math.min(at, this.count);
-      const merged = await ops.copyPagesInto(from.bytes, indices, this.bytes, insertAt);
+      const merged = await ops.copyPagesInto(await from.getBytes(), indices, await this.getBytes(), insertAt);
       const select = indices.map((_, k) => insertAt + k);
       await this.edit(merged, { select, current: insertAt });
       this.goTo(insertAt);
@@ -507,7 +534,7 @@ export class Pane {
     return ctx.task('인쇄', async () => {
       ctx.status(`인쇄 준비 중… (${o.pages.length}쪽)`, 'busy');
       const r = await window.api.print({
-        bytes: this.bytes,
+        bytes: await this.getBytes(),
         pages: o.pages,
         paper: PAPERS[o.paper] || PAPERS.A4,
         sizing: o.sizing,
@@ -532,7 +559,7 @@ export class Pane {
     return ctx.task('추출', async () => {
       const t = this.targets;
       if (!t.length) return;
-      const bytes = await ops.extractPages(this.bytes, t);
+      const bytes = await ops.extractPages(await this.getBytes(), t);
       const name = `${baseName(this.name)}_p${rangesLabel(t)}.pdf`;
       // 저장할 때 원본과 같은 폴더를 제안하도록 경로째 넘긴다
       const dir = this.path ? this.path.replace(/[^\\/]+$/, '') : '';
@@ -591,7 +618,7 @@ export class Pane {
         else if (r.delta) deltas[i] = r.delta;
       }
       const fixed = Object.keys(deltas).map(Number);
-      if (fixed.length) await this.edit(await ops.rotatePages(this.bytes, deltas), { select: fixed });
+      if (fixed.length) await this.edit(await ops.rotatePages(await this.getBytes(), deltas), { select: fixed });
       this.flash(fixed);
       ctx.status(`자동 회전: ${targets.length}쪽 중 ${fixed.length}쪽 바로잡음${fixed.length ? ` (${rangesLabel(fixed)}쪽)` : ''}`
         + `${unsure ? ` · 판단 불가 ${unsure}쪽(그대로 둠)` : ''}`);
@@ -650,7 +677,7 @@ export class Pane {
   /** 페이지 상자 설정 창: 고른 영역(없으면 지금 자르기 상태)으로 시작 */
   async cropDialog({ targets = null } = {}) {
     if (!this.count || ctx.busy || !document.getElementById('crop-dlg').hidden) return;
-    const boxes = await ops.getPageBoxes(this.bytes);
+    const boxes = await ops.getPageBoxes(await this.getBytes());
     const s = this.cropSel;
     const page = s ? s.page : this.current;
     const b = boxes[page];
@@ -674,7 +701,7 @@ export class Pane {
 
   applyCrop(pages, margins) {
     return ctx.task('자르기', async () => {
-      await this.edit(await ops.cropPages(this.bytes, pages, margins), { select: this.selection });
+      await this.edit(await ops.cropPages(await this.getBytes(), pages, margins), { select: this.selection });
       this.flash(pages);
       ctx.status(`${rangesLabel(pages)}쪽을 잘랐습니다. (Ctrl+Z 로 되돌리기)`);
     });
