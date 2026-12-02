@@ -5,6 +5,13 @@ const fs = require('node:fs/promises');
 
 const SELFTEST_OUT = process.env.PDFV_SELFTEST || '';
 const selftestLog = [];
+// 자체 점검은 사용자 설정(최근 폴더·화면 배치)을 건드리지 않도록 따로 저장
+// (WSL 경로처럼 네트워크 경로는 Chromium 프로필로 쓸 수 없어 Windows 임시 폴더를 쓴다)
+if (SELFTEST_OUT) {
+  const dir = path.join(app.getPath('temp'), 'pdfviewer-selftest');
+  require('node:fs').rmSync(dir, { recursive: true, force: true });
+  app.setPath('userData', dir);
+}
 let firstWin = null; // 자체 점검을 돌리는 첫 창
 // webContents.id → { win, dirty, pending: { files, docs, single } }
 const windows = new Map();
@@ -91,16 +98,49 @@ function createWindow({ files = [], docs = [], single = false } = {}) {
   return win;
 }
 
+// ---------- 설정 (최근 연 폴더) ----------
+let settings = {};
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+
+async function loadSettings() {
+  try { settings = JSON.parse(await fs.readFile(settingsFile(), 'utf8')); } catch { settings = {}; }
+}
+
+function saveSettings() {
+  fs.mkdir(path.dirname(settingsFile()), { recursive: true })
+    .then(() => fs.writeFile(settingsFile(), JSON.stringify(settings, null, 2)))
+    .catch(() => { /* 설정 저장 실패는 무시 */ });
+}
+
+function rememberOpenDir(filePath) {
+  const dir = path.dirname(filePath);
+  if (settings.lastOpenDir === dir) return;
+  settings.lastOpenDir = dir;
+  saveSettings();
+}
+
+/** 열기 창의 시작 폴더: 최근 연 폴더가 아직 있으면 그곳 */
+async function openDialogDir() {
+  const dir = settings.lastOpenDir;
+  if (!dir) return undefined;
+  try { return (await fs.stat(dir)).isDirectory() ? dir : undefined; } catch { return undefined; }
+}
+
 // ---------- 파일 ----------
 const PDF_FILTER = [{ name: 'PDF', extensions: ['pdf'] }];
 
 async function readPdf(filePath) {
   const data = await fs.readFile(filePath);
+  rememberOpenDir(filePath);
   return { path: filePath, name: path.basename(filePath), bytes: new Uint8Array(data) };
 }
 
 ipcMain.handle('file:open-dialog', async (e) => {
-  const r = await dialog.showOpenDialog(winOf(e), { properties: ['openFile'], filters: PDF_FILTER });
+  const r = await dialog.showOpenDialog(winOf(e), {
+    defaultPath: await openDialogDir(),
+    properties: ['openFile'],
+    filters: PDF_FILTER,
+  });
   if (r.canceled || !r.filePaths.length) return null;
   return readPdf(r.filePaths[0]);
 });
@@ -202,6 +242,13 @@ async function runSelftest() {
       ? `window.__diag(${JSON.stringify(diag)})`
       : `window.__selftest(${JSON.stringify(fixtures)})`);
     if (!process.env.PDFV_DIAG && result && result.checks) {
+      await new Promise((r) => setTimeout(r, 300));
+      const saved = await fs.readFile(settingsFile(), 'utf8').then(JSON.parse).catch(() => ({}));
+      const dirs = [settings.lastOpenDir, saved.lastOpenDir, await openDialogDir()];
+      const dirOk = dirs.every((d) => d === fixtures);
+      result.checks.push({ label: '최근 연 폴더 기억 → 열기 창 시작 폴더', ok: dirOk, actual: dirs, expected: fixtures });
+      result.ok = result.ok && dirOk;
+
       const { others, states } = await otherWindowStates();
       const ex = states[0] || {};
       const exp = { windows: 1, name: 'labeled-a_p1,3.pdf', count: 2, dirty: true, path: null, dual: false,
@@ -237,7 +284,8 @@ async function runSelftest() {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  await loadSettings();
   startupFiles = pdfArgs(process.argv);
   createWindow();
 });
