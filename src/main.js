@@ -56,6 +56,8 @@ function createWindow({ files = [], docs = [], single = false } = {}) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // 점검 중에는 추출 창이 앞으로 와도 첫 창이 느려지지 않게
+      backgroundThrottling: !SELFTEST_OUT,
     },
   });
   const id = win.webContents.id;
@@ -238,9 +240,11 @@ async function runSelftest() {
   let result;
   try {
     const diag = process.env.PDFV_DIAG;
-    result = await win.webContents.executeJavaScript(diag
+    // 렌더러 쪽에서 멈추면 90초 뒤 실패로 끝낸다 (화면·로그는 남김)
+    const limit = new Promise((_, reject) => setTimeout(() => reject(new Error('자체 점검 시간 초과(90초)')), 90000));
+    result = await Promise.race([limit, win.webContents.executeJavaScript(diag
       ? `window.__diag(${JSON.stringify(diag)})`
-      : `window.__selftest(${JSON.stringify(fixtures)})`);
+      : `window.__selftest(${JSON.stringify(fixtures)})`)]);
     if (!process.env.PDFV_DIAG && result && result.checks) {
       await new Promise((r) => setTimeout(r, 300));
       const saved = await fs.readFile(settingsFile(), 'utf8').then(JSON.parse).catch(() => ({}));
