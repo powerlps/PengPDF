@@ -7,22 +7,34 @@ export class Strip {
     this.kind = kind;
     this.items = [];
     this.gen = 0; // 문서/배율이 바뀔 때마다 증가 → 늦게 끝난 렌더는 버림
-    this.visible = new Set();
+    this.near = new Set(); // 화면 근처(미리 그릴 쪽 포함)
+    this.seen = new Set(); // 실제로 화면에 보이는 쪽
     this.dropMark = document.createElement('div');
     this.dropMark.className = 'drop-mark';
     el.append(this.dropMark);
-    this.observer = new IntersectionObserver((entries) => {
+    // 근처: 그리기 요청/취소
+    this.nearObserver = new IntersectionObserver((entries) => {
       for (const e of entries) {
         const i = Number(e.target.dataset.index);
-        if (e.isIntersecting) { this.visible.add(i); this.render(i); } else this.visible.delete(i);
+        if (e.isIntersecting) { this.near.add(i); this.request(i); } else { this.near.delete(i); this.pane.queue.drop(this, i); }
       }
-    }, { root: el, rootMargin: kind === 'main' ? '800px 0px' : '400px 0px' });
+    }, { root: el, rootMargin: kind === 'main' ? '600px 0px' : '300px 0px' });
+    // 화면 안: 우선순위만 바뀐다
+    this.seenObserver = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        const i = Number(e.target.dataset.index);
+        if (e.isIntersecting) this.seen.add(i); else this.seen.delete(i);
+      }
+    }, { root: el });
   }
 
   build() {
     this.gen++;
-    this.observer.disconnect();
-    this.visible.clear();
+    this.pane.queue.clear(this);
+    this.nearObserver.disconnect();
+    this.seenObserver.disconnect();
+    this.near.clear();
+    this.seen.clear();
     this.items.forEach((el) => el.remove());
     this.items = this.pane.sizes.map((_, i) => {
       const el = document.createElement('div');
@@ -39,7 +51,7 @@ export class Strip {
       return el;
     });
     this.layout();
-    this.items.forEach((el) => this.observer.observe(el));
+    this.items.forEach((el) => { this.nearObserver.observe(el); this.seenObserver.observe(el); });
   }
 
   layout() {
@@ -51,35 +63,47 @@ export class Strip {
       sheet.style.height = `${Math.round(h * k)}px`;
     });
     this.gen++;
-    this.visible.forEach((i) => this.render(i));
+    this.near.forEach((i) => this.request(i));
   }
 
-  async render(i) {
+  /** 아직 지금 배율로 그리지 않았으면 그리기 순서에 넣는다 */
+  request(i) {
+    const el = this.items[i];
+    if (!el || !this.pane.pdf || el._gen === this.gen) return;
+    this.pane.queue.want(this, i);
+  }
+
+  cancel(i) {
+    const el = this.items[i];
+    if (el && el._task) el._task.cancel();
+  }
+
+  /** 그리기 (RenderQueue 가 부른다) */
+  async draw(i) {
     const el = this.items[i];
     const pdf = this.pane.pdf;
     if (!el || !pdf || el._gen === this.gen) return;
     const gen = this.gen;
-    el._gen = gen;
     const page = await pdf.getPage(i + 1);
-    if (gen !== this.gen) return;
+    if (gen !== this.gen || !this.near.has(i)) return;
     const dpr = window.devicePixelRatio || 1;
     const viewport = page.getViewport({ scale: this.pane.scaleFor(this.kind, i) * dpr });
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(viewport.width));
     canvas.height = Math.max(1, Math.round(viewport.height));
-    if (el._task) el._task.cancel();
     const t = page.render({ canvasContext: canvas.getContext('2d'), viewport });
     el._task = t;
     try {
       await t.promise;
     } catch (err) {
-      if (err && err.name === 'RenderingCancelledException') return;
+      if (err && err.name === 'RenderingCancelledException') return; // 화면 밖으로 나감: 다음에 다시
       throw err;
     } finally {
       if (el._task === t) el._task = null;
     }
     // 새 그림이 다 그려진 뒤에 바꿔 끼운다 → 깜빡임 없음. 그림 위에 얹은 표시(자르기 영역 등)는 그대로 둔다
     if (gen !== this.gen) return;
+    el._gen = gen;
     const sheet = el.querySelector('.sheet');
     const old = sheet.querySelector(':scope > canvas');
     if (old) old.replaceWith(canvas); else sheet.prepend(canvas);

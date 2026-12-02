@@ -4,6 +4,7 @@ import * as ops from './pdfops.mjs';
 import { ctx, PX_PER_PT, clamp, baseName, rangesLabel } from './context.js';
 import { applyIcons } from './icons.js';
 import { Strip } from './strip.js';
+import { RenderQueue } from './render-queue.js';
 import { openPrintDialog, PAPERS } from './print-dialog.js';
 import { openCropDialog } from './crop-dialog.js';
 
@@ -49,6 +50,7 @@ export class Pane {
     this.thumbPanel = $('.thumbpanel');
     this.buttons = Object.fromEntries([...root.querySelectorAll('button[data-act]')].map((b) => [b.dataset.act, b]));
 
+    this.queue = new RenderQueue(this);
     this.thumbs = new Strip(this, $('.thumbs'), 'thumb');
     this.main = new Strip(this, $('.main'), 'main');
 
@@ -158,6 +160,7 @@ export class Pane {
     const mainTop = this.main.el.scrollTop;
     const thumbTop = this.thumbs.el.scrollTop;
     const old = this.pdf;
+    this.queue.reset();
     Object.assign(this, { bytes, path, name, dirty, pdf, sizes });
     this.selected = new Set(select.filter((i) => i < sizes.length));
     this.anchor = select.length ? select[0] : null;

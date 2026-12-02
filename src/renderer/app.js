@@ -255,8 +255,11 @@ if (new URLSearchParams(location.search).has('selftest')) {
     const nThumb = await visibleDone(L.thumbs);
     t.push([`보이는 축소판 ${nThumb}개 다 그림`, Math.round(performance.now() - s0)]);
     // 쪽 하나 그리는 시간 (축소판 크기 / 본문 크기)
-    const page = await L.pdf.getPage(100);
-    for (const [label, scale] of [['100쪽 축소판 크기 그리기', L.scaleFor('thumb', 99)], ['100쪽 본문 크기 그리기', L.scaleFor('main', 99)]]) {
+    const n = L.count;
+    const at = (f) => Math.min(n - 1, Math.floor(n * f));
+    const pi = at(0.1);
+    const page = await L.pdf.getPage(pi + 1);
+    for (const [label, scale] of [[`${pi + 1}쪽 축소판 크기 그리기`, L.scaleFor('thumb', pi)], [`${pi + 1}쪽 본문 크기 그리기`, L.scaleFor('main', pi)]]) {
       const vp = page.getViewport({ scale });
       const c = document.createElement('canvas');
       c.width = Math.round(vp.width); c.height = Math.round(vp.height);
@@ -266,11 +269,20 @@ if (new URLSearchParams(location.search).has('selftest')) {
     }
     // 축소판을 한참 아래로 내렸을 때
     const s1 = performance.now();
-    L.goTo(600, { instant: true });
+    const mid = at(0.5);
+    L.goTo(mid, { instant: true });
+    await firstCanvasAt(L.main, mid);
+    t.push([`${mid + 1}쪽으로 이동 → 본문 그림`, Math.round(performance.now() - s1)]);
     await new Promise((r) => setTimeout(r, 50));
     const n2 = await visibleDone(L.thumbs);
-    await firstCanvasAt(L.main, 600);
-    t.push([`600쪽으로 이동 → 본문+보이는 축소판 ${n2}개`, Math.round(performance.now() - s1)]);
+    t.push([`${mid + 1}쪽으로 이동 → 보이는 축소판 ${n2}개까지`, Math.round(performance.now() - s1)]);
+    // 빠르게 훑어 내리기: 100쪽씩 5번 건너뛴 뒤 마지막 쪽이 뜰 때까지
+    const s2 = performance.now();
+    const hops = [0.6, 0.7, 0.8, 0.9, 0.97].map(at);
+    for (const k of hops) { L.goTo(k, { instant: true }); await new Promise((r) => setTimeout(r, 60)); }
+    const last = hops[hops.length - 1];
+    await firstCanvasAt(L.main, last);
+    t.push([`빠르게 5번 건너뛴 뒤 ${last + 1}쪽 본문 그림`, Math.round(performance.now() - s2)]);
     return { ok: true, timings: t, memMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
   };
 
