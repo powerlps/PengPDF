@@ -5,12 +5,40 @@ const fs = require('node:fs/promises');
 
 const SELFTEST_OUT = process.env.PDFV_SELFTEST || '';
 const selftestLog = [];
+const APP_NAME = 'PengPDF';
+const APP_ICON = path.join(__dirname, '..', 'assets', 'icon.ico');
+app.setName(APP_NAME);
+if (process.platform === 'win32') app.setAppUserModelId(APP_NAME); // 작업표시줄 묶음·아이콘
+
+/**
+ * 이름을 바꾸기 전(pdfviewer) 설정 폴더에서 최근 폴더·프린터·보기 방식 등을 옮겨 온다.
+ * 새 폴더에 설정이 이미 있으면 아무것도 하지 않는다. 돌려주는 값: 옮긴 항목 이름들
+ */
+function migrateUserData(oldDir, newDir) {
+  const fsSync = require('node:fs');
+  if (!fsSync.existsSync(oldDir) || fsSync.existsSync(path.join(newDir, 'settings.json'))) return [];
+  const moved = [];
+  fsSync.mkdirSync(newDir, { recursive: true });
+  for (const name of ['settings.json', 'Local Storage']) {
+    const src = path.join(oldDir, name);
+    if (!fsSync.existsSync(src)) continue;
+    fsSync.cpSync(src, path.join(newDir, name), { recursive: true, force: false, errorOnExist: false });
+    moved.push(name);
+  }
+  // 다음 실행 때 다시 옮기지 않도록 설정 파일을 남겨 둔다
+  if (!moved.includes('settings.json')) fsSync.writeFileSync(path.join(newDir, 'settings.json'), '{}');
+  return moved;
+}
+
 // 자체 점검은 사용자 설정(최근 폴더·화면 배치)을 건드리지 않도록 따로 저장
 // (WSL 경로처럼 네트워크 경로는 Chromium 프로필로 쓸 수 없어 Windows 임시 폴더를 쓴다)
 if (SELFTEST_OUT) {
-  const dir = path.join(app.getPath('temp'), 'pdfviewer-selftest');
+  const dir = path.join(app.getPath('temp'), 'pengpdf-selftest');
   require('node:fs').rmSync(dir, { recursive: true, force: true });
   app.setPath('userData', dir);
+} else {
+  app.setPath('userData', path.join(app.getPath('appData'), APP_NAME));
+  try { migrateUserData(path.join(app.getPath('appData'), 'pdfviewer'), app.getPath('userData')); } catch { /* 옮기지 못해도 앱은 뜬다 */ }
 }
 let firstWin = null; // 자체 점검을 돌리는 첫 창
 // webContents.id → { win, dirty, pending: { files, docs, single } }
@@ -49,7 +77,8 @@ function createWindow({ files = [], docs = [], single = false } = {}) {
     ...(parent ? { x: parent.getBounds().x + 32, y: parent.getBounds().y + 32 } : {}),
     minWidth: 800,
     minHeight: 500,
-    title: 'PDF 뷰어',
+    title: APP_NAME,
+    icon: APP_ICON,
     backgroundColor: '#d4d4d4',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -349,6 +378,33 @@ async function runSelftest() {
       ? `window.__diag(${JSON.stringify(diag)})`
       : `window.__selftest(${JSON.stringify(fixtures)})`)]);
     if (!process.env.PDFV_DIAG && result && result.checks) {
+      // 앱 이름·아이콘
+      const named = { name: app.getName(), title: win.getTitle().endsWith(APP_NAME), icon: require('node:fs').existsSync(APP_ICON) };
+      const namedOk = named.name === APP_NAME && named.title && named.icon;
+      result.checks.push({ label: '앱 이름 PengPDF·창 제목·아이콘 파일', ok: namedOk, actual: named });
+      // 옛 설정 옮기기 (임시 폴더로 흉내)
+      {
+        const fsSync = require('node:fs');
+        const base = path.join(app.getPath('temp'), 'pengpdf-migrate-test');
+        fsSync.rmSync(base, { recursive: true, force: true });
+        const oldDir = path.join(base, 'pdfviewer');
+        const newDir = path.join(base, APP_NAME);
+        fsSync.mkdirSync(path.join(oldDir, 'Local Storage', 'leveldb'), { recursive: true });
+        fsSync.writeFileSync(path.join(oldDir, 'settings.json'), JSON.stringify({ lastOpenDir: 'C:\\옛폴더' }));
+        fsSync.writeFileSync(path.join(oldDir, 'Local Storage', 'leveldb', '000003.log'), 'x');
+        const first = migrateUserData(oldDir, newDir);
+        const copied = [JSON.parse(fsSync.readFileSync(path.join(newDir, 'settings.json'), 'utf8')).lastOpenDir,
+          fsSync.existsSync(path.join(newDir, 'Local Storage', 'leveldb', '000003.log'))];
+        fsSync.writeFileSync(path.join(newDir, 'settings.json'), JSON.stringify({ lastOpenDir: 'C:\\새폴더' }));
+        const second = migrateUserData(oldDir, newDir);
+        const kept = JSON.parse(fsSync.readFileSync(path.join(newDir, 'settings.json'), 'utf8')).lastOpenDir;
+        const act = { first, copied, second, kept };
+        const exp = { first: ['settings.json', 'Local Storage'], copied: ['C:\\옛폴더', true], second: [], kept: 'C:\\새폴더' };
+        const ok = JSON.stringify(act) === JSON.stringify(exp);
+        result.checks.push({ label: '옛 설정(pdfviewer) 옮기기 — 한 번만, 새 설정은 덮지 않음', ok, actual: act, expected: exp });
+        fsSync.rmSync(base, { recursive: true, force: true });
+        result.ok = result.ok && namedOk && ok;
+      }
       await new Promise((r) => setTimeout(r, 300));
       const saved = await fs.readFile(settingsFile(), 'utf8').then(JSON.parse).catch(() => ({}));
       const dirs = [settings.lastOpenDir, saved.lastOpenDir, await openDialogDir()];

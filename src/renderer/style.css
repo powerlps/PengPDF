@@ -128,6 +128,8 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
   border: 2px dashed rgba(255,255,255,.55); border-radius: 8px;
 }
 .empty small { color: #e0e0e0; }
+.empty-icon { width: 64px; height: 64px; margin: 0 auto 6px; background: url("../../assets/icon-64.png") center / contain no-repeat; }
+.empty-name { font-size: 18px; font-weight: bold; letter-spacing: .5px; margin-bottom: 6px; }
 .pane.has-pages .empty { display: none; }
 
 /* 깜빡임: 새로 들어온/바뀐 쪽 */

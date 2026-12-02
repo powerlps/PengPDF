@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- PengPDF 아이콘: 빨간 PDF 문서 위의 펭귄 얼굴 -->
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef1f5"/>
+    </linearGradient>
+    <linearGradient id="band" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e53935"/><stop offset="1" stop-color="#b71c1c"/>
+    </linearGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a4656"/><stop offset="1" stop-color="#141b24"/>
+    </linearGradient>
+  </defs>
+  <!-- 문서 -->
+  <path d="M44 14h124l48 48v172a10 10 0 0 1-10 10H44a10 10 0 0 1-10-10V24a10 10 0 0 1 10-10z" fill="url(#paper)" stroke="#9aa3ae" stroke-width="4"/>
+  <path d="M168 14v38a10 10 0 0 0 10 10h38" fill="#dfe4ea" stroke="#9aa3ae" stroke-width="4" stroke-linejoin="round"/>
+  <!-- PDF 띠 -->
+  <path d="M34 178h182v56a10 10 0 0 1-10 10H44a10 10 0 0 1-10-10z" fill="url(#band)"/>
+  <text x="125" y="228" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="50" fill="#fff" letter-spacing="2">PDF</text>
+  <!-- 펭귄 얼굴 -->
+  <ellipse cx="124" cy="104" rx="78" ry="70" fill="url(#head)"/>
+  <path d="M124 64c-14-14-46-14-56 6-12 24-6 58 22 74 14 8 26 8 34 2 8 6 20 6 34-2 28-16 34-50 22-74-10-20-42-20-56-6z" fill="#fff"/>
+  <circle cx="98" cy="98" r="11" fill="#141b24"/><circle cx="102" cy="94" r="4" fill="#fff"/>
+  <circle cx="150" cy="98" r="11" fill="#141b24"/><circle cx="154" cy="94" r="4" fill="#fff"/>
+  <path d="M110 116h28l-14 18z" fill="#f59e0b" stroke="#c2710c" stroke-width="3" stroke-linejoin="round"/>
+  <ellipse cx="80" cy="122" rx="9" ry="5" fill="#ff8a80" opacity=".8"/>
+  <ellipse cx="168" cy="122" rx="9" ry="5" fill="#ff8a80" opacity=".8"/>
+</svg>

@@ -1,8 +1,9 @@
 {
-  "name": "pdfviewer",
+  "name": "pengpdf",
+  "productName": "PengPDF",
   "version": "0.1.0",
   "private": true,
-  "description": "Windows 전용 PDF 뷰어 POC — 2단 보기, 자동 회전, 페이지 보내기/추출",
+  "description": "PengPDF — Windows 전용 PDF 뷰어 (2단 보기, 자동 회전, 쪽 보내기/추출, 인쇄)",
   "main": "src/main.js",
   "scripts": {
     "test": "node test/run-tests.mjs",

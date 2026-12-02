@@ -91,7 +91,7 @@ ctx.updateWindow = () => {
   const label = (p) => (p.bytes ? `${p.dirty ? '* ' : ''}${p.label}` : '');
   const dual = document.body.classList.contains('dual');
   const names = [label(ctx.panes.left), dual ? label(ctx.panes.right) : ''].filter(Boolean);
-  window.api.setTitle(names.length ? `${names.join('  |  ')} - PDF 뷰어` : 'PDF 뷰어');
+  window.api.setTitle(names.length ? `${names.join('  |  ')} - PengPDF` : 'PengPDF');
   window.api.setDirty(ctx.panes.left.dirty || ctx.panes.right.dirty);
 };
 
