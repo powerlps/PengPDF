@@ -8,13 +8,17 @@
   "scripts": {
     "test": "node test/run-tests.mjs",
     "start": "node_modules/electron/dist/electron.exe .",
-    "selftest": "bash test/selftest.sh"
+    "selftest": "bash test/selftest.sh",
+    "dist": "bash tools/build.sh"
   },
   "dependencies": {
     "@tesseract.js-data/osd": "^1.0.0",
-    "electron": "^45.5.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "tesseract.js": "^7.0.0"
-  }
+  },
+  "devDependencies": {
+    "electron": "^45.5.0"
+  },
+  "author": "PengPDF"
 }

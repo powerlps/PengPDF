@@ -2,3 +2,4 @@ node_modules/
 *.tmp
 # 작업 폴더에 둔 개인 PDF (테스트용 예시는 test/fixtures 에)
 /*.pdf
+/dist/

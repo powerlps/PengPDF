@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# wine 대신: WSL 에서 Windows 실행 파일을 그대로 실행한다 (electron-builder 가 제거 프로그램을 만들 때만 쓴다)
+exe="$1"; shift
+export WSLENV="${WSLENV:+$WSLENV:}__COMPAT_LAYER"
+exec "$exe" "$@"

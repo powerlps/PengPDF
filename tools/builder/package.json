@@ -1,0 +1,9 @@
+{
+  "name": "pengpdf-builder",
+  "private": true,
+  "description": "PengPDF 설치 파일 만들기 도구 (WSL 의 Linux Node 로 실행, 앱 node_modules 와 분리)",
+  "devDependencies": {
+    "electron-builder": "^26.18.0",
+    "rcedit": "^5.0.2"
+  }
+}
