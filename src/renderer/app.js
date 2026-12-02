@@ -200,6 +200,14 @@ if (new URLSearchParams(location.search).has('selftest')) {
     return { name: L.name, count: L.count, dirty: L.dirty, path: L.path, suggested: L.suggestedPath, dual: document.body.classList.contains('dual') };
   };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 실제 입력 점검용: 문서가 열린 창의 본문 위치와 배율
+  window.__panes = ctx.panes;
+  window.__zoomInfo = () => {
+    const p = [ctx.panes.left, ctx.panes.right].find((x) => x.count);
+    if (!p) return null;
+    const r = p.main.el.getBoundingClientRect();
+    return { side: p.side, zoom: p.zoom, mode: p.zoomMode, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  };
 
   // 실제 파일 진단: OSD 에 넣은 그림과 판정을 그대로 돌려준다
   window.__diag = async (file) => {

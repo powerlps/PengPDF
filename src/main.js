@@ -436,6 +436,30 @@ async function runSelftest() {
   } catch (err) {
     result = { ok: false, error: String(err && err.stack || err) };
   }
+  // Ctrl+휠: 실제 마우스 입력 경로(Chromium 입력 이벤트)로 확대/축소 확인
+  if (result && result.checks && !process.env.PDFV_DIAG) {
+    try {
+      const info = () => win.webContents.executeJavaScript('window.__zoomInfo()');
+      const wheel = async (dy, modifiers) => {
+        const z = await info();
+        win.webContents.sendInputEvent({ type: 'mouseWheel', x: z.x, y: z.y, deltaX: 0, deltaY: dy, wheelTicksY: dy / 120, canScroll: true, modifiers });
+        await new Promise((r) => setTimeout(r, 400));
+        return (await info()).zoom;
+      };
+      win.focus();
+      const z0 = (await info()).zoom;
+      const up = await wheel(120, ['control']);
+      const down = await wheel(-120, ['control']);
+      const pageZoom = win.webContents.getZoomFactor();
+      const act = { zoomIn: up > z0, zoomOut: down < up, pageZoom };
+      const ok = act.zoomIn && act.zoomOut && pageZoom === 1;
+      result.checks.push({ label: 'Ctrl+휠(실제 입력) → 확대·축소, 화면 전체 배율은 그대로', ok, actual: { z0, up, down, pageZoom } });
+      result.ok = result.ok && ok;
+    } catch (err) {
+      result.checks.push({ label: 'Ctrl+휠(실제 입력)', ok: false, actual: String(err) });
+      result.ok = false;
+    }
+  }
   try {
     await fs.mkdir(out, { recursive: true });
     const img = await win.webContents.capturePage();
