@@ -99,14 +99,16 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
   background: #fafafa; margin: 6px; border: 1px solid #d0d0d0;
 }
 .pg-thumb { display: flex; flex-direction: column; align-items: center; padding: 6px 6px 2px; border: 1px solid transparent; border-radius: 2px; }
-.pg-thumb .frame { padding: 3px; border: 1px dotted transparent; }
+.pg-thumb .frame { padding: 4px; border-radius: 3px; }
 .pg-thumb .sheet { background: #fff; box-shadow: 0 0 0 1px #bdbdbd, 1px 2px 3px rgba(0,0,0,.22); }
-.pg-thumb .num { margin-top: 4px; font-size: 12px; color: #333; }
+/* 번호는 늘 같은 크기의 알약 모양 → 보고 있는 쪽 표시가 켜져도 배치가 흔들리지 않음 */
+.pg-thumb .num { margin-top: 4px; padding: 0 8px; min-width: 24px; text-align: center; line-height: 18px; border-radius: 9px; font-size: 12px; color: #333; }
 .pg-thumb:hover { background: #eef4fc; border-color: #c4d8f0; }
-.pg-thumb.current .frame { border-color: #444; }
-.pg-thumb.current .num { font-weight: bold; }
 .pg-thumb.selected { background: #cfe2fa; border-color: #7fa6d6; }
 .pg-thumb.selected .num { color: #0b3f86; font-weight: bold; }
+/* 보고 있는 쪽: 진한 주황 실선 테두리 + 주황 번호 배지 (선택의 파란색과 구분) */
+.pg-thumb.current .frame { box-shadow: 0 0 0 3px #f07800; background: #fff3e6; }
+.pg-thumb.current .num { background: #f07800; color: #fff; font-weight: bold; }
 .pg-thumb.dragging { opacity: .4; }
 
 /* ---------- 본문 ---------- */
@@ -130,7 +132,7 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
 
 /* 깜빡임: 새로 들어온/바뀐 쪽 */
 .pg.flash .sheet { animation: flash 1.4s ease-out; }
-@keyframes flash { from { box-shadow: 0 0 0 4px #f5a623; } to { box-shadow: 0 0 0 1px #bdbdbd; } }
+@keyframes flash { from { box-shadow: 0 0 0 4px #2fb344; } to { box-shadow: 0 0 0 1px #bdbdbd; } }
 
 /* 끌어다 놓기 */
 .drop-mark { position: absolute; background: #e8590c; border-radius: 2px; display: none; pointer-events: none; z-index: 5; box-shadow: 0 0 0 1px #fff; }
