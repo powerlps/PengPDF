@@ -243,15 +243,26 @@ if (new URLSearchParams(location.search).has('selftest')) {
     check('축소판·본문 쪽 수', [L.thumbs.items.length, L.main.items.length], [5, 5]);
     L.setSelection([1, 3]);
     await L.send();
-    check('보내기 → 오른쪽 끝에 복사', names(R), ['B1', 'B2', 'B3', 'A2', 'A4']);
-    check('보낸 쪽이 선택됨', R.selection, [3, 4]);
+    check('보내기 → 받는 쪽 현재 쪽(1쪽) 다음에 복사', names(R), ['B1', 'A2', 'A4', 'B2', 'B3']);
+    check('보낸 쪽이 선택됨', R.selection, [1, 2]);
     check('왼쪽은 그대로', names(L), ['A1', 'A2', 'A3', 'A4', 'A5']);
-    await R.dropPages(L, [0], 1);
-    check('끌어다 놓기(다른 창) → 지정 위치에 복사', names(R), ['B1', 'A1', 'B2', 'B3', 'A2', 'A4']);
-    await R.dropPages(R, [0], 6);
-    check('끌어다 놓기(같은 창) → 이동', names(R), ['A1', 'B2', 'B3', 'A2', 'A4', 'B1']);
+    R.setSelection([3]);
+    L.setSelection([4]);
+    await L.send();
+    check('보내기 → 받는 쪽 선택 쪽(4쪽) 다음에 복사', names(R), ['B1', 'A2', 'A4', 'B2', 'A5', 'B3']);
+    R.setSelection([]);
+    R.goTo(5, { instant: true });
+    L.setSelection([0]);
+    await L.send();
+    check('보내기 → 받는 쪽이 마지막 쪽을 보고 있으면 맨 끝', names(R), ['B1', 'A2', 'A4', 'B2', 'A5', 'B3', 'A1']);
     await R.undo();
-    check('되돌리기', names(R), ['B1', 'A1', 'B2', 'B3', 'A2', 'A4']);
+    await R.undo();
+    await R.dropPages(L, [0], 1);
+    check('끌어다 놓기(다른 창) → 지정 위치에 복사', names(R), ['B1', 'A1', 'A2', 'A4', 'B2', 'B3']);
+    await R.dropPages(R, [0], 6);
+    check('끌어다 놓기(같은 창) → 이동', names(R), ['A1', 'A2', 'A4', 'B2', 'B3', 'B1']);
+    await R.undo();
+    check('되돌리기', names(R), ['B1', 'A1', 'A2', 'A4', 'B2', 'B3']);
     check('오른쪽 변경 표시', R.dirty, true);
 
     // 추출 → 새 창 (확인은 main 이 새 창 상태를 읽어서 함)

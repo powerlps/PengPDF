@@ -47,7 +47,7 @@ export class Pane {
     root.append(document.getElementById('pane-template').content.cloneNode(true));
     const sendBtn = root.querySelector('.tp-tools [data-act="send"]');
     sendBtn.dataset.icon = side === 'left' ? 'sendRight' : 'sendLeft';
-    sendBtn.title = side === 'left' ? '선택 쪽을 오른쪽 문서 끝에 복사' : '선택 쪽을 왼쪽 문서 끝에 복사';
+    sendBtn.title = `선택 쪽을 ${side === 'left' ? '오른쪽' : '왼쪽'} 문서의 선택 쪽(없으면 보고 있는 쪽) 다음에 복사`;
     applyIcons(root);
     const $ = (s) => root.querySelector(s);
     this.nameEl = $('.doc-title .name');
@@ -463,11 +463,18 @@ export class Pane {
     });
   }
 
+  /** 받는 쪽에서 새 쪽이 들어갈 자리: 선택한 쪽(여럿이면 마지막) 다음, 없으면 보고 있는 쪽 다음 */
+  get insertPoint() {
+    if (!this.count) return 0;
+    if (this.selected.size) return Math.max(...this.selected) + 1;
+    return this.current + 1;
+  }
+
   send() {
     const t = this.targets;
     if (!t.length) return undefined;
     ctx.setDual(true);
-    return this.other.dropPages(this, t, this.other.count);
+    return this.other.dropPages(this, t, this.other.insertPoint);
   }
 
   /** Acrobat 처럼: 고른 쪽만 담은 저장 안 된 새 문서를 새 창에 연다 */
