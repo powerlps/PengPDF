@@ -26,6 +26,7 @@
     <button data-act="extract" data-icon="extract" data-label="추출" title="선택 쪽(없으면 현재 쪽)만 담은 새 문서를 새 창에 열기"></button>
     <button data-act="send" data-icon="sendRight" data-label="보내기" title="선택 쪽을 반대쪽 문서의 선택 쪽(없으면 보고 있는 쪽) 다음에 복사"></button>
     <span class="grow"></span>
+    <button data-act="swap" data-icon="swap" data-label="좌우 바꾸기" title="왼쪽과 오른쪽 문서를 서로 바꾸기"></button>
     <button data-act="dual" data-icon="dual" data-label="2단 보기" title="두 문서를 나란히 보기"></button>
   </header>
 
@@ -215,6 +216,7 @@
           <small>반대쪽 축소판의 쪽을 끌어와도 됩니다</small>
         </div>
       </div>
+      <div class="vscroll" title="끌어서 쪽 이동"><div class="vthumb"></div><div class="vtip" hidden></div></div>
     </div>
   </template>
 

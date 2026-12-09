@@ -51,6 +51,7 @@ const toolActs = {
   extract: (p) => p.extract(),
   send: (p) => p.send(),
   dual: () => ctx.setDual(!document.body.classList.contains('dual')),
+  swap: () => ctx.swapPanes(),
 };
 toolbar.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-act]');
@@ -75,6 +76,7 @@ function refreshToolbar() {
   off('crop', !n);
   tb.crop.classList.toggle('on', !!p.cropping);
   off('dual', false);
+  off('swap', !document.body.classList.contains('dual') || (!ctx.panes.left.hasDoc && !ctx.panes.right.hasDoc));
   tb.dual.classList.toggle('on', document.body.classList.contains('dual'));
   // 보내기 방향은 지금 창에 따라
   const toRight = p.side === 'left';
@@ -98,6 +100,18 @@ ctx.updateWindow = () => {
   window.api.setTitle(names.length ? `${names.join('  |  ')} - PengPDF` : 'PengPDF');
   window.api.setDirty(ctx.panes.left.dirty || ctx.panes.right.dirty);
 };
+
+/** 2단 보기에서 왼쪽·오른쪽 문서를 서로 바꾼다 (저장 안 한 변경·되돌리기 기록도 함께) */
+ctx.swapPanes = () => ctx.task('좌우 바꾸기', async () => {
+  const { left: L, right: R } = ctx.panes;
+  const a = L.snapshot();
+  const b = R.snapshot();
+  await L.restore(b);
+  await R.restore(a);
+  ctx.setActive(ctx.active === L ? R : L); // 보던 문서를 따라간다
+  ctx.updateWindow();
+  ctx.status('왼쪽과 오른쪽 문서를 바꿨습니다.');
+});
 
 ctx.setActive = (p) => {
   if (ctx.active === p) return;
@@ -326,6 +340,16 @@ if (new URLSearchParams(location.search).has('selftest')) {
     await wait(800);
     return true;
   };
+  window.__scene6 = async () => {
+    document.getElementById('cd-cancel').click();
+    const R = ctx.panes.right;
+    R.endCrop();
+    R.setViewMode('single');
+    R.setZoom('page');
+    R.goTo(2);
+    await wait(800);
+    return true;
+  };
   window.__scene5 = async () => {
     ctx.panes.right.cropDialog();
     await wait(1200);
@@ -427,6 +451,31 @@ if (new URLSearchParams(location.search).has('selftest')) {
       return { scrollY: m.scrollHeight - m.clientHeight, scrollX: m.scrollWidth - m.clientWidth, scrollbar: m.offsetWidth - m.clientWidth };
     };
     check('한 페이지 + 쪽 맞춤 → 스크롤 여지·스크롤바 없음', fits(L), { scrollY: 0, scrollX: 0, scrollbar: 0 });
+    // 한 페이지 보기의 쪽 이동 막대
+    {
+      const bar = L.root.querySelector('.vscroll');
+      const thumb = bar.querySelector('.vthumb');
+      L.goTo(0);
+      await wait(100);
+      check('쪽 이동 막대 보임, 첫 쪽이면 손잡이 맨 위', [bar.offsetWidth, thumb.offsetTop], [14, 0]);
+      const br = bar.getBoundingClientRect();
+      bar.dispatchEvent(new PointerEvent('pointerdown', { clientX: br.left + 7, clientY: br.bottom - 2, bubbles: true, button: 0, pointerId: 1 }));
+      bar.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await wait(100);
+      check('막대 아래 끝 누르기 → 마지막 쪽, 손잡이 맨 아래', [L.current, Math.abs(thumb.offsetTop + thumb.offsetHeight - bar.clientHeight) <= 1], [4, true]);
+      bar.dispatchEvent(new PointerEvent('pointerdown', { clientX: br.left + 7, clientY: br.top + br.height / 2, bubbles: true, button: 0, pointerId: 1 }));
+      bar.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      check('막대 가운데 누르기 → 가운데 쪽', L.current, 2);
+    }
+    // 좌우 바꾸기: 문서·변경 표시·되돌리기 기록이 함께 옮겨 감
+    {
+      const before = [names(L), names(R), L.dirty, R.dirty, R.history.length];
+      await ctx.swapPanes();
+      check('좌우 바꾸기 → 문서가 서로 바뀜', [names(L), names(R)], [before[1], before[0]]);
+      check('좌우 바꾸기 → 변경 표시·되돌리기 기록도 따라감', [L.dirty, R.dirty, L.history.length], [before[3], before[2], before[4]]);
+      await ctx.swapPanes();
+      check('다시 바꾸면 원래대로', [names(L), names(R), R.history.length], [before[0], before[1], before[4]]);
+    }
     L.setViewMode('continuous');
     check('연속 스크롤로 되돌리면 모든 쪽 보임', shownMain().length, 5);
     L.setZoom('width');

@@ -345,6 +345,7 @@ export class Pane {
     }
     this.zoomSel.value = 'cur';
 
+    this.paintVScroll();
     const b = this.buttons;
     const off = (name, cond) => { if (b[name]) b[name].disabled = ctx.busy || cond; };
     const sel = this.targets.length;
@@ -362,6 +363,98 @@ export class Pane {
     off('viewContinuous', !n);
     b.viewSingle.classList.toggle('on', this.viewMode === 'single');
     b.viewContinuous.classList.toggle('on', this.viewMode === 'continuous');
+  }
+
+  // ---------- 한 페이지 보기의 쪽 이동 막대 ----------
+  /** 문서 안 위치(0..1): 현재 쪽 + 쪽 안에서 내려간 정도 */
+  docPosition() {
+    const m = this.main.el;
+    const room = m.scrollHeight - m.clientHeight;
+    if (!this.count) return 0;
+    // 쪽 안에서 스크롤할 여지가 없으면(쪽 맞춤) 쪽 번호만으로: 첫 쪽 = 맨 위, 마지막 쪽 = 맨 아래
+    if (room <= 1) return this.count > 1 ? this.current / (this.count - 1) : 0;
+    return (this.current + m.scrollTop / room) / this.count;
+  }
+
+  paintVScroll() {
+    if (this.viewMode !== 'single' || !this.count) return;
+    const bar = this.root.querySelector('.vscroll');
+    const thumb = bar.firstElementChild;
+    const h = bar.clientHeight;
+    const th = Math.max(28, h / this.count);
+    thumb.style.height = `${th}px`;
+    thumb.style.top = `${(h - th) * clamp(this.docPosition(), 0, 1)}px`;
+  }
+
+  /** 문서 위치(0..1)로 이동: 쪽을 고르고 그 쪽 안에서도 비율만큼 내려간다 */
+  goToPosition(f) {
+    f = clamp(f, 0, 1);
+    const m = this.main.el;
+    if (m.scrollHeight - m.clientHeight <= 1) {
+      const i = Math.round(f * (this.count - 1));
+      if (i !== this.current) this.goTo(i);
+    } else {
+      const x = f * this.count;
+      const i = clamp(Math.floor(x), 0, this.count - 1);
+      if (i !== this.current) this.goTo(i);
+      m.scrollTop = (x - i) * (m.scrollHeight - m.clientHeight);
+    }
+    this.paintVScroll();
+  }
+
+  bindVScroll() {
+    const bar = this.root.querySelector('.vscroll');
+    const thumb = bar.querySelector('.vthumb');
+    const tip = bar.querySelector('.vtip');
+    bar.addEventListener('pointerdown', (e) => {
+      if (!this.count || e.button !== 0) return;
+      e.preventDefault();
+      try { bar.setPointerCapture(e.pointerId); } catch { /* 합성 이벤트 */ }
+      const r = bar.getBoundingClientRect();
+      const th = thumb.offsetHeight;
+      // 손잡이를 잡으면 잡은 자리 유지, 막대를 누르면 손잡이 가운데를 그곳으로
+      const grab = e.target === thumb ? e.clientY - thumb.getBoundingClientRect().top : th / 2;
+      const move = (ev) => {
+        const f = (ev.clientY - r.top - grab) / Math.max(1, r.height - th);
+        this.goToPosition(f);
+        tip.hidden = false;
+        tip.textContent = `${this.current + 1} / ${this.count}`;
+        tip.style.top = `${clamp(ev.clientY - r.top - 10, 0, r.height - 20)}px`;
+      };
+      const up = () => {
+        bar.classList.remove('dragging');
+        tip.hidden = true;
+        bar.removeEventListener('pointermove', move);
+        bar.removeEventListener('pointerup', up);
+      };
+      bar.classList.add('dragging');
+      move(e);
+      bar.addEventListener('pointermove', move);
+      bar.addEventListener('pointerup', up);
+    });
+    new ResizeObserver(() => this.paintVScroll()).observe(bar);
+  }
+
+  // ---------- 좌우 바꾸기 ----------
+  /** 문서 상태 통째로 (다른 창으로 옮기기용) */
+  snapshot() {
+    return {
+      has: this.hasDoc, bytes: this.bytes, src: this.src, path: this.path, name: this.name, dirty: this.dirty,
+      history: this.history, suggestedPath: this.suggestedPath, current: this.current, select: this.selection,
+    };
+  }
+
+  async restore(s) {
+    this.endCrop();
+    if (!s.has) {
+      await this.unload();
+      return;
+    }
+    await this.load(s.bytes || { src: s.src }, { path: s.path, name: s.name, dirty: s.dirty, keepView: true, current: s.current, select: s.select });
+    this.history = s.history;
+    this.suggestedPath = s.suggestedPath;
+    this.goTo(s.current, { instant: true });
+    ctx.refresh();
   }
 
   // ---------- 편집 (되돌리기 기록 포함) ----------
@@ -810,6 +903,7 @@ export class Pane {
       extract: () => this.extract(),
     };
     this.bindCropEvents();
+    this.bindVScroll();
     this.root.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-act]');
       if (b && acts[b.dataset.act]) acts[b.dataset.act]();
@@ -837,7 +931,7 @@ export class Pane {
     let raf = 0;
     this.main.el.addEventListener('scroll', () => {
       if (raf) return;
-      raf = requestAnimationFrame(() => { raf = 0; this.trackCurrent(); });
+      raf = requestAnimationFrame(() => { raf = 0; this.trackCurrent(); this.paintVScroll(); });
     });
     let lastFlip = 0;
     this.main.el.addEventListener('wheel', (e) => {

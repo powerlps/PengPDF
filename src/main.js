@@ -498,7 +498,7 @@ async function runSelftest() {
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(out, 'selftest.png'), img.toPNG());
     // 추가 장면(메뉴·대화상자 등)이 있으면 한 장씩 더
-    for (const n of [2, 3, 4, 5]) {
+    for (const n of [2, 3, 4, 5, 6]) {
       const more = await win.webContents.executeJavaScript(`window.__scene${n} ? window.__scene${n}() : false`).catch(() => false);
       if (more) await fs.writeFile(path.join(out, `selftest-${n}.png`), (await win.webContents.capturePage()).toPNG());
     }
