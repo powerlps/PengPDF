@@ -95,7 +95,8 @@ class Presenter {
   get screen() { return { w: this.el.clientWidth, h: this.el.clientHeight }; }
 
   /** 단계 하나 보이기: 영역(또는 쪽 전체)을 화면에 꼭 맞춘다 */
-  async show(at) {
+  /** keep: 보던 확대·위치를 이어 가기 (lookNow 의 값). 창 크기가 바뀌거나, 확대한 채 쪽을 넘길 때 */
+  async show(at, { keep = null, quiet = false } = {}) {
     const token = ++this.token;
     this.at = at;
     const step = this.steps[at];
@@ -111,16 +112,35 @@ class Presenter {
     // 영역(PDF 좌표) → 보이는 쪽 좌표(pt)
     this.rect = step.region === null ? [0, 0, vp.width, vp.height]
       : toViewportRect(vp, this.regions[step.page][step.region]);
-    this.refit();
-    this.hint();
+    this.refit(keep);
+    if (!quiet) this.hint();
   }
 
   /** 지금 단계에 꼭 맞게 (처음 / 0·R 키 / 창 크기 바뀜) */
-  refit() {
+  refit(keep = null) {
     if (!this.rect) return;
     const s = this.screen;
     this.fit = fitView(this.rect, s, this.isRegionOnly ? 0.01 : 0.02);
+    this.fitScreen = s;
+    if (keep) {
+      // 맞춤 대비 확대 비율은 그대로, 화면 가운데에 있던 쪽 자리(쪽 크기 대비)를 새 화면 가운데에
+      const { vp } = this.page;
+      const z = this.fit.z * keep.ratio;
+      const cx = keep.fx * vp.width;
+      const cy = keep.fy * vp.height;
+      this.setView({ z, ox: s.w / 2 - cx * z, oy: s.h / 2 - cy * z });
+      return;
+    }
     this.setView(this.fit);
+  }
+
+  /** 지금 보던 것: 맞춤 대비 확대 비율, 화면 가운데의 쪽 자리(쪽 크기 대비 0~1) */
+  lookNow() {
+    if (!this.view || !this.fit || !this.page || !this.fitScreen) return null;
+    const { w, h } = this.fitScreen;
+    const { z, ox, oy } = this.view;
+    const { vp } = this.page;
+    return { ratio: z / this.fit.z, fx: (w / 2 - ox) / z / vp.width, fy: (h / 2 - oy) / z / vp.height };
   }
 
   get isRegionOnly() {
@@ -210,12 +230,22 @@ class Presenter {
   go(delta) {
     const next = this.at + delta;
     if (next < 0 || next >= this.steps.length) { this.hint(next < 0 ? '처음입니다' : '마지막입니다'); return; }
-    this.show(next);
+    this.show(next, { keep: this.keepFor(next) });
   }
 
   goTo(at) {
     if (!this.steps.length) return;
-    this.show(Math.max(0, Math.min(this.steps.length - 1, at)));
+    const to = Math.max(0, Math.min(this.steps.length - 1, at));
+    this.show(to, { keep: this.keepFor(to) });
+  }
+
+  /** 단계를 옮길 때 이어 갈 보기: 쪽 전체 → 쪽 전체이고 확대해 둔 경우만 (영역 단계는 그 영역에 맞춤) */
+  keepFor(next) {
+    const a = this.steps[this.at];
+    const b = this.steps[next];
+    const look = this.lookNow();
+    if (!look || !a || !b || a.region !== null || b.region !== null || Math.abs(look.ratio - 1) < 0.01) return null;
+    return look;
   }
 
   zoom(factor, sx = this.screen.w / 2, sy = this.screen.h / 2) {
@@ -320,8 +350,15 @@ class Presenter {
       clearTimeout(this.resizeTimer);
       this.resizeTimer = setTimeout(() => {
         if (this.closed || !this.steps.length) return;
-        this.page = null; // 쪽 그림을 새 크기로 다시
-        this.show(this.at);
+        // Alt+Tab 등으로 크기 바뀜 알림만 오고 크기는 그대로면(또는 최소화로 0이면) 아무것도 안 한다 → 확대 유지
+        const s = this.screen;
+        if (!s.w || !s.h) return;
+        const old = this.fitScreen;
+        if (old && old.w === s.w && old.h === s.h) return;
+        // 크기가 정말 바뀌면 쪽 그림을 새 크기로 다시 그리되, 보던 확대·위치는 이어 간다
+        const keep = this.page && this.page.index === this.steps[this.at].page ? this.lookNow() : null;
+        this.page = null;
+        this.show(this.at, { keep, quiet: true });
       }, 150);
     };
     window.addEventListener('resize', this.onResize);

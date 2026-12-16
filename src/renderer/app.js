@@ -926,6 +926,13 @@ if (new URLSearchParams(location.search).has('selftest')) {
       check('휠 → 확대 1.2배, Ctrl+휠 → 미세 1.05배', [near(z1 / z0, 1.2, 0.001), near(z2 / z1, 1.05, 0.001)], [true, true]);
       await wait(400);
       check('멈추면 또렷한 그림(화면 해상도)', !el.querySelector('.pr-detail').hidden && el.querySelector('.pr-detail').width > 0, true);
+      {
+        // Alt+Tab 등으로 크기 바뀜 알림만 오면(크기는 그대로) 확대 유지
+        const tr = world.style.transform;
+        window.dispatchEvent(new Event('resize'));
+        await wait(400);
+        check('창 전환(크기 바뀜 알림, 크기 그대로) → 확대 유지', world.style.transform, tr);
+      }
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       await wait(300);
       check('→ 다음 단계 (1쪽 2번 영역, 맞춤으로 돌아감)', /영역 2\/2/.test(el.querySelector('.pr-hint').textContent), true);
@@ -1099,6 +1106,22 @@ if (new URLSearchParams(location.search).has('selftest')) {
         key('Escape', 'Escape');
         await wait(50);
         check('판서 중 Esc → 판서만 꺼짐 (발표는 계속, 판서는 남음)', [panel.hidden, badge.hidden, !!pr(), items().length], [true, true, true, 4]);
+        // 확대한 채 쪽을 넘겨도 확대 유지 (쪽 전체 단계끼리), 0 은 다시 맞춤
+        {
+          const { currentPresenter } = await import('./presenter.js');
+          const P = currentPresenter();
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: cx + 100, clientY: cy, bubbles: true, cancelable: true }));
+          const before = P.lookNow();
+          const nextWhole = P.steps[P.at + 1] && P.steps[P.at + 1].region === null;
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+          for (let k = 0; k < 40 && P.page.index !== 3; k++) await wait(50);
+          const after = P.lookNow();
+          check('확대한 채 다음 쪽 → 확대·자리 유지', [nextWhole, P.page.index, near(after.ratio, before.ratio, 1e-6), near(after.fx, before.fx, 1e-6), near(after.fy, before.fy, 1e-6)], [true, 3, true, true, true]);
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+          for (let k = 0; k < 40 && P.page.index !== 2; k++) await wait(50);
+          key('0', 'Digit0');
+          check('0 → 다시 화면 맞춤', [P.page.index, near(P.lookNow().ratio, 1, 1e-6)], [2, true]);
+        }
       }
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await wait(300);
