@@ -1,0 +1,303 @@
+// 발표(프레젠테이션) 화면: 전체 화면에 한 단계(영역 또는 쪽 전체)씩.
+// 휠 = 확대·축소, Ctrl+휠 = 미세 조절, 끌기 = 이동, 클릭·→·PgDn·Space = 다음, 오른쪽 클릭·←·PgUp = 이전, Esc = 끝.
+//
+// 그리기: 쪽 전체를 한 번 그려 둔 그림(base)을 CSS 변환으로 바로 따라 움직이고, 움직임이 멈추면
+// 화면에 보이는 부분만 화면 해상도로 다시 그린 그림(detail)을 얹는다 → 확대해도 또렷하고 반응이 빠르다.
+import { buildSteps, startStep, fitView, zoomAt, wheelFactor, normalizeOptions, toViewportRect } from './present.mjs';
+
+const BASE_MAX_PIXELS = 12e6; // 쪽 전체 그림의 최대 화소 수
+const DETAIL_DELAY = 120; // 움직임이 멈추고 이만큼 뒤에 또렷하게 다시 그림(ms)
+const CLICK_SLOP = 5; // 이보다 적게 움직이면 클릭(다음 단계)
+const HINT_MS = 2200;
+const MASK_COLOR = { black: '#000', white: '#fff' };
+
+let current = null; // 열려 있는 발표 (한 번에 하나)
+
+export function isPresenting() { return !!current; }
+
+/** 발표 시작. data: { regions, options } (쪽마다 PDF 좌표 영역) */
+export async function startPresentation(pane, data) {
+  if (current || !pane.pdf || !pane.count) return null;
+  current = new Presenter(pane, data);
+  await current.open();
+  return current;
+}
+
+class Presenter {
+  constructor(pane, data) {
+    this.pane = pane;
+    this.pdf = pane.pdf;
+    this.regions = data.regions;
+    this.options = normalizeOptions(data.options);
+    this.steps = buildSteps(this.regions, pane.count, this.options);
+    this.at = startStep(this.steps, pane.current);
+    this.view = null; // { z, ox, oy } 화면 = 쪽 좌표 × z + o
+    this.fit = null; // 이 단계에 꼭 맞는 view
+    this.page = null; // { page, vp(배율 1), index }
+    this.token = 0;
+    this.detailTask = null;
+    this.detailTimer = 0;
+    this.closed = false;
+  }
+
+  // ---------- 화면 ----------
+  async open() {
+    const el = document.createElement('div');
+    el.className = 'presenter';
+    el.tabIndex = -1;
+    el.innerHTML = `
+      <div class="pr-world"><canvas class="pr-base"></canvas></div>
+      <canvas class="pr-detail"></canvas>
+      <div class="pr-hint"></div>
+      <div class="pr-empty" hidden>발표할 쪽이 없습니다 (영역 없는 쪽 건너뛰기). Esc 로 끝내기</div>`;
+    document.body.append(el);
+    this.el = el;
+    this.world = el.querySelector('.pr-world');
+    this.base = el.querySelector('.pr-base');
+    this.detail = el.querySelector('.pr-detail');
+    this.hintEl = el.querySelector('.pr-hint');
+    this.bind();
+    el.focus();
+    window.api.setFullScreen(true);
+    if (!this.steps.length) { el.querySelector('.pr-empty').hidden = false; return; }
+    await this.show(this.at);
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.token++;
+    clearTimeout(this.detailTimer);
+    clearTimeout(this.hintTimer);
+    clearTimeout(this.cursorTimer);
+    clearTimeout(this.resizeTimer);
+    if (this.detailTask) this.detailTask.cancel();
+    this.unbind();
+    this.el.remove();
+    window.api.setFullScreen(false);
+    current = null;
+    // 보던 쪽으로 본문을 옮겨 둔다
+    if (this.page) this.pane.goTo(this.page.index, { instant: true });
+    this.pane.main.el.focus();
+  }
+
+  get screen() { return { w: this.el.clientWidth, h: this.el.clientHeight }; }
+
+  /** 단계 하나 보이기: 영역(또는 쪽 전체)을 화면에 꼭 맞춘다 */
+  async show(at) {
+    const token = ++this.token;
+    this.at = at;
+    const step = this.steps[at];
+    if (!this.page || this.page.index !== step.page) {
+      const page = await this.pdf.getPage(step.page + 1);
+      if (token !== this.token) return;
+      const vp = page.getViewport({ scale: 1 });
+      this.page = { index: step.page, obj: page, vp };
+      await this.drawBase(token);
+      if (token !== this.token) return;
+    }
+    const { vp } = this.page;
+    // 영역(PDF 좌표) → 보이는 쪽 좌표(pt)
+    this.rect = step.region === null ? [0, 0, vp.width, vp.height]
+      : toViewportRect(vp, this.regions[step.page][step.region]);
+    this.refit();
+    this.hint();
+  }
+
+  /** 지금 단계에 꼭 맞게 (처음 / 0·R 키 / 창 크기 바뀜) */
+  refit() {
+    if (!this.rect) return;
+    const s = this.screen;
+    this.fit = fitView(this.rect, s, this.isRegionOnly ? 0.01 : 0.02);
+    this.setView(this.fit);
+  }
+
+  get isRegionOnly() {
+    return this.options.show === 'region' && this.steps[this.at] && this.steps[this.at].region !== null;
+  }
+
+  /** 쪽 전체를 화면 크기 정도로 한 번 그려 둔다 (움직이는 동안 보이는 그림) */
+  async drawBase(token) {
+    const { obj, vp } = this.page;
+    const s = this.screen;
+    const dpr = window.devicePixelRatio || 1;
+    const fitZ = Math.min(s.w / vp.width, s.h / vp.height);
+    let scale = fitZ * dpr * 1.5;
+    if (vp.width * vp.height * scale * scale > BASE_MAX_PIXELS) scale = Math.sqrt(BASE_MAX_PIXELS / (vp.width * vp.height));
+    const viewport = obj.getViewport({ scale });
+    const c = document.createElement('canvas');
+    c.className = 'pr-base';
+    c.width = Math.max(1, Math.round(viewport.width));
+    c.height = Math.max(1, Math.round(viewport.height));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    await obj.render({ canvasContext: g, viewport }).promise;
+    if (token !== this.token) return;
+    Object.assign(c.style, { width: `${vp.width}px`, height: `${vp.height}px` });
+    this.base.replaceWith(c);
+    this.base = c;
+    Object.assign(this.world.style, { width: `${vp.width}px`, height: `${vp.height}px` });
+  }
+
+  /** 보기 바꾸기: 그림은 바로 따라가고, 또렷한 그림은 잠시 뒤에 */
+  setView(v) {
+    this.view = v;
+    const { z, ox, oy } = v;
+    this.world.style.transform = `translate(${ox}px, ${oy}px) scale(${z})`;
+    // 영역만 보이기: 영역 밖은 가린다 (배경색 = 가림 색, 쪽 그림은 영역만 남김)
+    const only = this.isRegionOnly;
+    this.el.style.background = only ? MASK_COLOR[this.options.mask] : '#000';
+    if (only) {
+      const { vp } = this.page;
+      const [x0, y0, x1, y1] = this.rect;
+      this.world.style.clipPath = `inset(${y0}px ${vp.width - x1}px ${vp.height - y1}px ${x0}px)`;
+    } else {
+      this.world.style.clipPath = '';
+    }
+    this.detail.hidden = true;
+    if (this.detailTask) { this.detailTask.cancel(); this.detailTask = null; }
+    clearTimeout(this.detailTimer);
+    this.detailTimer = setTimeout(() => this.drawDetail(), DETAIL_DELAY);
+  }
+
+  /** 화면에 보이는 부분만 화면 해상도로 */
+  async drawDetail() {
+    if (this.closed || !this.page) return;
+    const token = this.token;
+    const { obj } = this.page;
+    const { z, ox, oy } = this.view;
+    const s = this.screen;
+    const dpr = window.devicePixelRatio || 1;
+    const c = document.createElement('canvas');
+    c.className = 'pr-detail';
+    c.width = Math.max(1, Math.round(s.w * dpr));
+    c.height = Math.max(1, Math.round(s.h * dpr));
+    Object.assign(c.style, { width: `${s.w}px`, height: `${s.h}px` });
+    const viewport = obj.getViewport({ scale: z * dpr, offsetX: ox * dpr, offsetY: oy * dpr });
+    const task = obj.render({ canvasContext: c.getContext('2d'), viewport });
+    this.detailTask = task;
+    try {
+      await task.promise;
+    } catch {
+      return; // 다시 움직여서 취소됨
+    } finally {
+      if (this.detailTask === task) this.detailTask = null;
+    }
+    if (token !== this.token || this.closed || this.view.z !== z || this.view.ox !== ox || this.view.oy !== oy) return;
+    // pdf.js 는 화면 전체를 흰색으로 칠하므로, 쪽(영역만 보이기면 영역) 범위만 남기고 잘라 배경이 보이게 한다
+    const [x0, y0, x1, y1] = this.isRegionOnly ? this.rect : [0, 0, this.page.vp.width, this.page.vp.height];
+    const L = x0 * z + ox;
+    const T = y0 * z + oy;
+    c.style.clipPath = `inset(${Math.max(0, T)}px ${Math.max(0, s.w - (x1 * z + ox))}px ${Math.max(0, s.h - (y1 * z + oy))}px ${Math.max(0, L)}px)`;
+    this.detail.replaceWith(c);
+    this.detail = c;
+  }
+
+  // ---------- 이동 ----------
+  go(delta) {
+    const next = this.at + delta;
+    if (next < 0 || next >= this.steps.length) { this.hint(next < 0 ? '처음입니다' : '마지막입니다'); return; }
+    this.show(next);
+  }
+
+  goTo(at) {
+    if (!this.steps.length) return;
+    this.show(Math.max(0, Math.min(this.steps.length - 1, at)));
+  }
+
+  zoom(factor, sx = this.screen.w / 2, sy = this.screen.h / 2) {
+    if (!this.view || factor === 1) return;
+    const min = this.fit.z * 0.2;
+    const max = Math.max(this.fit.z * 40, 40);
+    this.setView(zoomAt(this.view, factor, sx, sy, { min, max }));
+  }
+
+  /** 아래 안내: 몇 쪽, 몇 번째 영역 */
+  hint(text) {
+    const step = this.steps[this.at];
+    if (!text && step) {
+      const list = this.regions[step.page] || [];
+      text = `${step.page + 1} / ${this.pane.count}쪽${step.region !== null ? ` · 영역 ${step.region + 1}/${list.length}` : ''}`
+        + `   (${this.at + 1}/${this.steps.length})`;
+    }
+    this.hintEl.textContent = text || '';
+    this.hintEl.classList.add('on');
+    clearTimeout(this.hintTimer);
+    this.hintTimer = setTimeout(() => this.hintEl.classList.remove('on'), HINT_MS);
+  }
+
+  // ---------- 입력 ----------
+  bind() {
+    const el = this.el;
+    this.onKey = (e) => {
+      const k = e.key;
+      const act = {
+        Escape: () => this.close(),
+        ArrowRight: () => this.go(1), ArrowDown: () => this.go(1), PageDown: () => this.go(1), ' ': () => this.go(1), Enter: () => this.go(1),
+        ArrowLeft: () => this.go(-1), ArrowUp: () => this.go(-1), PageUp: () => this.go(-1), Backspace: () => this.go(-1),
+        Home: () => this.goTo(0), End: () => this.goTo(this.steps.length - 1),
+        '+': () => this.zoom(1.2), '=': () => this.zoom(1.2), '-': () => this.zoom(1 / 1.2),
+        0: () => this.refit(), r: () => this.refit(), R: () => this.refit(),
+      }[k];
+      // 발표 중에는 앱의 다른 단축키가 움직이지 않게 모두 여기서 받는다
+      e.stopImmediatePropagation();
+      if (!act || e.altKey) return;
+      e.preventDefault();
+      act();
+    };
+    document.addEventListener('keydown', this.onKey, true);
+
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      this.zoom(wheelFactor(e.deltaY, e.ctrlKey), e.clientX, e.clientY);
+    }, { passive: false });
+
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !this.view) return;
+      const start = { x: e.clientX, y: e.clientY, v: this.view };
+      let dragging = false;
+      try { el.setPointerCapture(e.pointerId); } catch { /* 합성 이벤트 */ }
+      const move = (ev) => {
+        const dx = ev.clientX - start.x;
+        const dy = ev.clientY - start.y;
+        if (!dragging && Math.hypot(dx, dy) < CLICK_SLOP) return;
+        dragging = true;
+        el.classList.add('panning');
+        this.setView({ z: start.v.z, ox: start.v.ox + dx, oy: start.v.oy + dy });
+      };
+      const up = () => {
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+        el.classList.remove('panning');
+        if (!dragging) this.go(1); // 끌지 않고 클릭 → 다음
+      };
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+    });
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); this.go(-1); });
+
+    // 마우스를 가만히 두면 화살표를 숨긴다
+    el.addEventListener('pointermove', () => {
+      el.classList.remove('idle');
+      clearTimeout(this.cursorTimer);
+      this.cursorTimer = setTimeout(() => el.classList.add('idle'), 2000);
+    });
+
+    // 전체 화면으로 바뀌면 크기가 달라지므로, 크기 바뀜이 멈춘 뒤 지금 단계를 처음부터 다시 그린다
+    this.onResize = () => {
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer = setTimeout(() => {
+        if (this.closed || !this.steps.length) return;
+        this.page = null; // 쪽 그림을 새 크기로 다시
+        this.show(this.at);
+      }, 150);
+    };
+    window.addEventListener('resize', this.onResize);
+  }
+
+  unbind() {
+    document.removeEventListener('keydown', this.onKey, true);
+    window.removeEventListener('resize', this.onResize);
+  }
+}

@@ -269,6 +269,8 @@ ipcMain.handle('app:open-doc-window', (_e, { name, bytes }) => {
 
 ipcMain.on('app:set-dirty', (e, value) => { const st = stateOf(e); if (st) st.dirty = !!value; });
 ipcMain.on('app:set-title', (e, title) => { const w = winOf(e); if (w) w.setTitle(title); });
+// 발표: 창을 전체 화면으로 (끝나면 원래대로)
+ipcMain.on('app:set-fullscreen', (e, on) => { const w = winOf(e); if (w) w.setFullScreen(!!on); });
 
 ipcMain.handle('app:confirm', async (e, { message, buttons }) => {
   const r = await dialog.showMessageBox(winOf(e), { type: 'question', message, buttons, defaultId: 0, cancelId: buttons.length - 1 });
@@ -635,7 +637,7 @@ if ($env:PENG_CLOSE -and $sb.ToString() -like '*${PROPS_PRINTER}*') { [void][Pen
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(out, 'selftest.png'), img.toPNG());
     // 추가 장면(메뉴·대화상자 등)이 있으면 한 장씩 더
-    for (const n of [2, 3, 4, 5, 6]) {
+    for (const n of [2, 3, 4, 5, 6, 7, 8]) {
       const more = await win.webContents.executeJavaScript(`window.__scene${n} ? window.__scene${n}() : false`).catch(() => false);
       if (more) await fs.writeFile(path.join(out, `selftest-${n}.png`), (await win.webContents.capturePage()).toPNG());
     }

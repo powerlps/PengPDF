@@ -23,6 +23,9 @@
     <button data-act="delete" data-icon="delete" title="쪽 삭제 (Del)"></button>
     <button data-act="crop" data-icon="crop" data-label="자르기" title="쪽 자르기: 남길 영역을 끌어서 고르고 Enter"></button>
     <span class="sep"></span>
+    <button data-act="regions" data-icon="regions" data-label="발표 영역" title="발표 영역 지정: 발표할 때 크게 보여 줄 부분을 끌어서 고르기 (PDF 에 함께 저장)"></button>
+    <button data-act="present" data-icon="present" data-label="발표" title="발표 (F5 · Ctrl+L): 전체 화면. 휠 확대·축소, Ctrl+휠 미세 조절, 끌어서 이동, 클릭·→ 다음, 오른쪽 클릭·← 이전, Esc 끝"></button>
+    <span class="sep"></span>
     <button data-act="extract" data-icon="extract" data-label="추출" title="선택 쪽(없으면 현재 쪽)만 담은 새 문서를 새 창에 열기"></button>
     <button data-act="send" data-icon="sendRight" data-label="보내기" title="선택 쪽을 반대쪽 문서의 선택 쪽(없으면 보고 있는 쪽) 다음에 복사"></button>
     <span class="grow"></span>
@@ -175,6 +178,39 @@
     </div>
   </div>
 
+  <div id="present-dlg" class="modal" hidden>
+    <div class="dialog present-dialog" role="dialog" aria-label="발표 설정">
+      <div class="dlg-title"><span>발표 설정</span><small>PDF 에 함께 저장됩니다</small><button class="dlg-x" id="ps-x" title="닫기">✕</button></div>
+      <div class="ps-body">
+        <fieldset>
+          <legend>영역을 보여 주는 방법</legend>
+          <label><input type="radio" name="ps-show" value="region"> 영역만 보이기(<u>R</u>) — 영역 밖은 가림</label>
+          <label><input type="radio" name="ps-show" value="context"> 영역 주변도 보이기(<u>C</u>) — 영역에 맞춰 확대, 둘레 내용도 보임</label>
+        </fieldset>
+        <fieldset id="ps-mask-box">
+          <legend>영역 밖 색 (영역만 보일 때)</legend>
+          <div class="ps-row">
+            <label><input type="radio" name="ps-mask" value="black"> <i class="ps-swatch black"></i>검정(<u>B</u>)</label>
+            <label><input type="radio" name="ps-mask" value="white"> <i class="ps-swatch white"></i>흰색(<u>W</u>)</label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>영역을 지정하지 않은 쪽</legend>
+          <div class="ps-row">
+            <label><input type="radio" name="ps-empty" value="show"> 쪽 전체 보이기(<u>S</u>)</label>
+            <label><input type="radio" name="ps-empty" value="skip"> 건너뛰기(<u>K</u>)</label>
+          </div>
+        </fieldset>
+        <div class="ps-preview" id="ps-preview" title="미리 보기"><div class="ps-page"><div class="ps-region"></div></div></div>
+      </div>
+      <div class="pd-bottom">
+        <span class="grow"></span>
+        <button class="btn primary" id="ps-ok">확인</button>
+        <button class="btn" id="ps-cancel">취소</button>
+      </div>
+    </div>
+  </div>
+
   <template id="pane-template">
     <div class="bar navbar">
       <button data-act="toggleThumbs" data-icon="thumbs" title="페이지 축소판 보이기/숨기기"></button>
@@ -194,6 +230,17 @@
       <button data-act="viewSingle" data-icon="viewSingle" title="한 페이지씩 보기 (휠·PgDn 으로 쪽 넘김)"></button>
       <button data-act="viewContinuous" data-icon="viewContinuous" title="연속 스크롤 (쪽을 이어서 보기)"></button>
       <button data-act="close" data-icon="close" class="close" title="문서 닫기"></button>
+    </div>
+    <div class="bar region-bar">
+      <b>발표 영역</b><span class="rg-help" title="끌어서 추가 · 클릭해 고르기(옮기기·크기) · Del 지우기 · 번호 순서대로 발표">끌어서 추가 · 클릭해 고르기(옮기기·크기) · Del 지우기 · 번호 순서대로 발표</span>
+      <span class="grow"></span>
+      <span class="rg-count"></span>
+      <button data-act="rgSettings" data-icon="presentSettings" data-label="발표 설정…" title="영역만 보이기/주변도 보이기, 영역 밖 색, 영역 없는 쪽"></button>
+      <button data-act="rgClear" title="이 문서의 발표 영역을 모두 지우기">모두 지우기</button>
+      <button data-act="rgPresent" data-icon="present" data-label="발표" title="지금 영역으로 발표해 보기 (F5)"></button>
+      <span class="sep"></span>
+      <button data-act="rgDone" class="rg-done" title="영역을 문서에 넣기 (저장하면 PDF 에 들어감)">완료 (Enter)</button>
+      <button data-act="rgCancel" title="바꾼 것을 버리기">취소 (Esc)</button>
     </div>
     <div class="body">
       <aside class="thumbpanel">

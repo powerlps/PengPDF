@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   onOpenFiles: (cb) => ipcRenderer.on('app:open-files', (_e, files) => cb(files)),
   setDirty: (v) => ipcRenderer.send('app:set-dirty', v),
   setTitle: (t) => ipcRenderer.send('app:set-title', t),
+  setFullScreen: (on) => ipcRenderer.send('app:set-fullscreen', on),
   confirm: (message, buttons) => ipcRenderer.invoke('app:confirm', { message, buttons }),
   detectOrientation: (png) => ipcRenderer.invoke('osd:detect', png),
   printers: () => ipcRenderer.invoke('print:printers'),

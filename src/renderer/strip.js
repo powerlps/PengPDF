@@ -44,7 +44,7 @@ export class Strip {
       el.dataset.index = i;
       if (this.kind === 'thumb') {
         el.draggable = true;
-        el.innerHTML = '<div class="frame"><div class="sheet"></div></div><div class="num"></div>';
+        el.innerHTML = '<div class="frame"><div class="sheet"></div><span class="rg-badge" hidden></span></div><div class="num"></div>';
         el.querySelector('.num').textContent = `${i + 1}`;
       } else {
         el.innerHTML = '<div class="sheet"></div>';

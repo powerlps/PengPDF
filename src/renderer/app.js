@@ -5,6 +5,7 @@ import { applyIcons, ICONS } from './icons.js';
 import { Pane } from './pane.js';
 import { openPrintDialog, currentPaper } from './print-dialog.js';
 import { openCropDialog } from './crop-dialog.js';
+import { isPresenting } from './presenter.js';
 
 // ---------- 상태 줄 ----------
 const statusEl = document.getElementById('status');
@@ -48,6 +49,8 @@ const toolActs = {
   autoRotate: (p) => p.autoRotate(),
   delete: (p) => p.remove(),
   crop: (p) => p.startCrop(),
+  regions: (p) => p.startRegions(),
+  present: (p) => p.present(),
   extract: (p) => p.extract(),
   send: (p) => p.send(),
   dual: () => ctx.setDual(!document.body.classList.contains('dual')),
@@ -75,6 +78,9 @@ function refreshToolbar() {
   off('autoRotate', !n);
   off('crop', !n);
   tb.crop.classList.toggle('on', !!p.cropping);
+  off('regions', !n);
+  tb.regions.classList.toggle('on', !!p.rg.editing);
+  off('present', !n);
   off('dual', false);
   off('swap', !document.body.classList.contains('dual') || (!ctx.panes.left.hasDoc && !ctx.panes.right.hasDoc));
   tb.dual.classList.toggle('on', document.body.classList.contains('dual'));
@@ -177,7 +183,15 @@ document.addEventListener('keydown', (e) => {
   const p = ctx.active;
   const key = e.key.toLowerCase();
   const typing = e.target.closest && e.target.closest('input, select, textarea');
-  if (!document.getElementById('print-dlg').hidden || !document.getElementById('crop-dlg').hidden) return; // 대화상자가 떠 있으면 단축키 쉼
+  if (isPresenting()) return; // 발표 화면이 직접 받는다
+  if (['print-dlg', 'crop-dlg', 'present-dlg'].some((id) => !document.getElementById(id).hidden)) return; // 대화상자가 떠 있으면 단축키 쉼
+  if (key === 'f5' || (e.ctrlKey && key === 'l')) { e.preventDefault(); p.present(); return; }
+  // 발표 영역 지정 중: Enter 완료, Esc 취소, Del 고른 영역 지우기
+  if (p.rg.editing && !typing) {
+    if (key === 'enter') { e.preventDefault(); p.rg.finish(); return; }
+    if (key === 'escape') { e.preventDefault(); p.rg.finish({ apply: false }); return; }
+    if (key === 'delete' || key === 'backspace') { e.preventDefault(); p.rg.removeSelected(); return; } // 쪽 삭제로 넘어가지 않게
+  }
   if (p.cropping && !typing && key === 'enter') { e.preventDefault(); p.cropDialog(); return; }
   if (p.cropping && key === 'escape') { e.preventDefault(); p.endCrop(); ctx.status('자르기를 취소했습니다.'); return; }
   if (e.ctrlKey && key === 'o') { e.preventDefault(); p.open(); }
@@ -353,6 +367,28 @@ if (new URLSearchParams(location.search).has('selftest')) {
     R.setZoom('page');
     R.goTo(2);
     await wait(800);
+    return true;
+  };
+  // 일곱 번째 화면: 발표 영역 지정 (오른쪽 문서, 두 쪽에 영역) / 여덟 번째: 발표 화면
+  window.__scene7 = async () => {
+    const R = ctx.panes.right;
+    R.setViewMode('continuous');
+    R.setZoom('page');
+    R.goTo(0, { instant: true });
+    await R.startRegions();
+    const vp0 = R.vps[0];
+    const box = (page, f) => R.rg.toPdf(page, f);
+    R.rg.draft[0] = [box(0, { x0: 0.08, y0: 0.08, x1: 0.92, y1: 0.35 }), box(0, { x0: 0.08, y0: 0.4, x1: 0.6, y1: 0.7 })];
+    if (R.count > 1) R.rg.draft[1] = [box(1, { x0: 0.1, y0: 0.1, x1: 0.9, y1: 0.5 })];
+    R.rg.sel = { page: 0, index: 1 };
+    R.rg.paint();
+    await wait(800);
+    return !!vp0;
+  };
+  window.__scene8 = async () => {
+    const R = ctx.panes.right;
+    await R.present();
+    await wait(1500);
     return true;
   };
   window.__scene5 = async () => {
@@ -755,6 +791,109 @@ if (new URLSearchParams(location.search).has('selftest')) {
       L.chooseZoom('width');
       R.setZoom('page');
       check('자동으로 다시 맞춤은 기억 안 바꿈', JSON.parse(localStorage.getItem('viewPrefs')).zoomMode, 'width');
+    }
+    // 발표: 영역 지정(끌기) → 완료 → 배지·PDF 저장 → 발표 화면(휠·Ctrl+휠·다음·가림) → Esc
+    {
+      L.setViewMode('continuous');
+      L.chooseZoom('width');
+      L.setSelection([]);
+      await wait(300);
+      const near = (a, b, tol) => Math.abs(a - b) <= tol;
+      await L.startRegions();
+      check('발표 영역 지정 켜짐', [L.rg.editing, L.root.classList.contains('region-mode'), !L.root.querySelector('.region-bar').offsetParent === false], [true, true, true]);
+      const dragOn = (page, [ax, ay], [bx, by]) => {
+        const sheet = L.main.items[page].querySelector('.sheet');
+        const r = sheet.getBoundingClientRect();
+        const at = (fx2, fy) => ({ clientX: r.left + r.width * fx2, clientY: r.top + r.height * fy, bubbles: true, button: 0, pointerId: 1 });
+        sheet.dispatchEvent(new PointerEvent('pointerdown', at(ax, ay)));
+        L.main.el.dispatchEvent(new PointerEvent('pointermove', at((ax + bx) / 2, (ay + by) / 2)));
+        L.main.el.dispatchEvent(new PointerEvent('pointerup', at(bx, by)));
+      };
+      L.goTo(0, { instant: true });
+      dragOn(0, [0.1, 0.1], [0.5, 0.3]);
+      dragOn(0, [0.2, 0.6], [0.9, 0.9]);
+      dragOn(0, [0.3, 0.4], [0.3005, 0.4005]); // 너무 작음 → 버림
+      L.goTo(1, { instant: true });
+      dragOn(1, [0.1, 0.1], [0.6, 0.5]);
+      check('끌어서 영역 추가 (작은 것은 무시)', L.rg.draft.map((r) => r.length).slice(0, 3), [2, 1, 0]);
+      check('영역 번호 표시', [...L.main.el.querySelectorAll('.rg-no')].map((e) => e.textContent), ['1', '2', '3']);
+      check('지정 중에도 축소판 배지', [...L.thumbs.items].slice(0, 3).map((el) => el.querySelector('.rg-badge').hidden ? '' : el.querySelector('.rg-badge').textContent), ['2', '1', '']);
+      // 1쪽 영역(보이는 쪽 비율) → PDF 좌표 → 다시 비율: 처음 끈 자리 그대로
+      const f0 = L.rg.toFrac(0, L.rg.draft[0][0]);
+      check('영역 좌표 왕복 (비율 ↔ PDF)', [near(f0.x0, 0.1, 0.005), near(f0.y0, 0.1, 0.005), near(f0.x1, 0.5, 0.005), near(f0.y1, 0.3, 0.005)], [true, true, true, true]);
+      // Delete 는 고른 영역만 지우고 쪽은 지우지 않는다
+      dragOn(1, [0.7, 0.7], [0.9, 0.9]);
+      const pagesBefore = L.count;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+      check('Del → 고른 영역만 지움 (쪽은 그대로)', [L.rg.draft[1].length, L.count], [1, pagesBefore]);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      for (let k = 0; k < 100 && (L.rg.editing || ctx.busy); k++) await wait(50);
+      await L.rg.ready;
+      const saved = await ops.getPresentation(await L.getBytes());
+      check('완료 → PDF 에 영역 저장 (변경 표시·되돌리기 가능)', [saved.regions.map((r) => r.length).slice(0, 3), L.dirty, L.history.length > 0], [[2, 1, 0], true, true]);
+      check('완료 뒤 축소판 배지·알림', [...L.thumbs.items].slice(0, 2).map((el) => [el.querySelector('.rg-badge').textContent, el.title]),
+        [['2', '1쪽 · 발표 영역 2개'], ['1', '2쪽 · 발표 영역 1개']]);
+
+      // 발표 화면
+      L.goTo(0, { instant: true });
+      await L.present();
+      const pr = () => document.querySelector('.presenter');
+      for (let k = 0; k < 60 && !(pr() && pr().querySelector('.pr-world').style.transform); k++) await wait(50);
+      await wait(600); // 전체 화면 전환 뒤 다시 맞춤
+      const el = pr();
+      const world = el.querySelector('.pr-world');
+      const zOf = () => Number(/scale\(([\d.e+-]+)\)/.exec(world.style.transform)[1]);
+      const screen = { w: el.clientWidth, h: el.clientHeight };
+      // 첫 단계 = 1쪽 1번 영역, 화면에 꼭 맞음, 영역 밖 가림(검정)
+      const vp = L.vps[0];
+      const fr = L.rg.toFrac(0, saved.regions[0][0]);
+      const rw = (fr.x1 - fr.x0) * vp.width;
+      const rh = (fr.y1 - fr.y0) * vp.height;
+      const fitZ = Math.min(screen.w * 0.98 / rw, screen.h * 0.98 / rh);
+      check('발표: 첫 단계는 1쪽 1번 영역, 화면에 꼭 맞춤', [near(zOf(), fitZ, fitZ * 0.01), /inset/.test(world.style.clipPath), el.style.background.replace(/\s/g, '')], [true, true, 'rgb(0,0,0)']);
+      const z0 = zOf();
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: screen.w / 2, clientY: screen.h / 2, bubbles: true, cancelable: true }));
+      const z1 = zOf();
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, clientX: screen.w / 2, clientY: screen.h / 2, bubbles: true, cancelable: true }));
+      const z2 = zOf();
+      check('휠 → 확대 1.2배, Ctrl+휠 → 미세 1.05배', [near(z1 / z0, 1.2, 0.001), near(z2 / z1, 1.05, 0.001)], [true, true]);
+      await wait(400);
+      check('멈추면 또렷한 그림(화면 해상도)', !el.querySelector('.pr-detail').hidden && el.querySelector('.pr-detail').width > 0, true);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await wait(300);
+      check('→ 다음 단계 (1쪽 2번 영역, 맞춤으로 돌아감)', /영역 2\/2/.test(el.querySelector('.pr-hint').textContent), true);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await wait(600);
+      check('영역 없는 쪽은 쪽 전체 (가리지 않음)', [/^3 \//.test(el.querySelector('.pr-hint').textContent), world.style.clipPath], [true, '']);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(300);
+      check('Esc → 발표 끝 (본문은 보던 쪽)', [!!pr(), L.current], [false, 2]);
+      // 설정: 주변도 보이기 + 흰색 가림 → 저장 → 다시 읽기
+      await L.startRegions();
+      L.rg.draftOptions = { show: 'context', mask: 'white', emptyPages: 'skip' };
+      await L.rg.finish();
+      for (let k = 0; k < 100 && ctx.busy; k++) await wait(50);
+      check('발표 설정 PDF 에 저장', (await ops.getPresentation(await L.getBytes())).options, { show: 'context', mask: 'white', emptyPages: 'skip' });
+      L.goTo(0, { instant: true });
+      await L.present();
+      for (let k = 0; k < 60 && !(pr() && pr().querySelector('.pr-world').style.transform); k++) await wait(50);
+      await wait(400);
+      check('주변도 보이기: 가리지 않음', pr().querySelector('.pr-world').style.clipPath, '');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(200);
+      // 설정 창
+      const dlgP = document.getElementById('present-dlg');
+      const pending2 = (await import('./present-dialog.js')).openPresentDialog({ show: 'region', mask: 'black', emptyPages: 'show' });
+      check('설정 창: 영역만이면 색 고르기 켜짐', [dlgP.hidden, dlgP.querySelector('#ps-mask-box').disabled], [false, false]);
+      dlgP.querySelector('input[name="ps-show"][value="context"]').click();
+      check('설정 창: 주변도 보이기면 색 고르기 꺼짐', dlgP.querySelector('#ps-mask-box').disabled, true);
+      dlgP.querySelector('#ps-ok').click();
+      check('설정 창 확인 → 고른 값', await pending2, { show: 'context', mask: 'black', emptyPages: 'show' });
+      await L.undo();
+      await L.undo();
+      await L.rg.ready;
+      check('되돌리기 → 영역 없음·배지 없음', [L.rg.data.regions.flat().length, L.thumbs.items.some((el2) => !el2.querySelector('.rg-badge').hidden)], [0, false]);
     }
     // 인쇄 결과를 오른쪽 창에 열어 화면으로 확인
     R.dirty = false;

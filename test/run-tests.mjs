@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { PDFDocument, degrees } from 'pdf-lib';
 import * as ops from '../src/renderer/pdfops.mjs';
 import { placement, filterPages } from '../src/renderer/layout.mjs';
+import * as present from '../src/renderer/present.mjs';
 
 const fx = (n) => new Uint8Array(readFileSync(new URL(`./fixtures/${n}`, import.meta.url)));
 // labeled-a: 폭 400,410,...  labeled-b: 폭 405,415,...  → 폭으로 쪽 이름을 되찾는다
@@ -164,6 +165,56 @@ const tests = {
     for (let y = 10; y < 40; y++) for (let x = 20; x < 70; x++) dot(x, y);
     dot(95, 2); // 잡티
     assert.deepEqual(ops.inkBounds(img, { minShare: 0.03 }), { x0: 0.2, y0: 0.2, x1: 0.7, y1: 0.8 });
+  },
+  async '발표 영역: 저장 → 읽기, 설정 함께'() {
+    const regions = [[[10, 20, 110, 220], [300, 400, 200, 500]], [], [[0, 0, 50, 50]], [], []];
+    const b = await ops.setPresentation(fx('labeled-a.pdf'), { regions, options: { show: 'context', mask: 'white', emptyPages: 'skip' } });
+    const got = await ops.getPresentation(b);
+    assert.deepEqual(got.regions, [[[10, 20, 110, 220], [200, 400, 300, 500]], [], [[0, 0, 50, 50]], [], []]);
+    assert.deepEqual(got.options, { show: 'context', mask: 'white', emptyPages: 'skip' });
+    // 영역 없는 PDF 는 빈 목록·기본 설정
+    const none = await ops.getPresentation(fx('labeled-b.pdf'));
+    assert.deepEqual(none, { regions: [[], [], []], options: { ...present.PRESENT_DEFAULTS } });
+    // 지우면 키도 없어짐
+    const cleared = await ops.getPresentation(await ops.setPresentation(b, { regions: [[], [], [], [], []], options: {} }));
+    assert.deepEqual(cleared.regions, [[], [], [], [], []]);
+  },
+  async '발표 영역: 쪽 이동·복사·추출·회전·삭제해도 그 쪽을 따라감'() {
+    const regions = [[[1, 1, 2, 2]], [], [[3, 3, 4, 4], [5, 5, 6, 6]], [], []];
+    const b = await ops.setPresentation(fx('labeled-a.pdf'), { regions, options: {} });
+    const count = async (bytes) => (await ops.getPresentation(bytes)).regions.map((r) => r.length);
+    assert.deepEqual(await count(await ops.movePages(b, [2], 0)), [2, 1, 0, 0, 0]);
+    assert.deepEqual(await count(await ops.extractPages(b, [2, 0])), [2, 1]);
+    assert.deepEqual(await count(await ops.copyPagesInto(b, [2], fx('labeled-b.pdf'), 1)), [0, 2, 0, 0]);
+    assert.deepEqual(await count(await ops.rotatePages(b, { 2: 90 })), [1, 0, 2, 0, 0]);
+    assert.deepEqual(await count(await ops.deletePages(b, [0])), [0, 2, 0, 0]);
+  },
+  async '발표 영역 개수 표시(문서 정보): 저장할 때마다 실제와 같음'() {
+    const b = await ops.setPresentation(fx('labeled-a.pdf'), { regions: [[[1, 1, 2, 2]], [], [[3, 3, 4, 4], [5, 5, 6, 6]], [], []], options: {} });
+    assert.equal(await ops.regionCountInfo(b), 3);
+    assert.equal(await ops.regionCountInfo(await ops.deletePages(b, [2])), 1);
+    assert.equal(await ops.regionCountInfo(await ops.deletePages(b, [0, 2])), 0);
+    assert.equal(await ops.regionCountInfo(await ops.copyPagesInto(b, [2], fx('labeled-b.pdf'), 0)), 2);
+    assert.equal(await ops.regionCountInfo(fx('labeled-b.pdf')), 0);
+  },
+  async '발표 순서: 영역마다 한 단계, 영역 없는 쪽은 전체(또는 건너뛰기)'() {
+    const regions = [[[0, 0, 1, 1], [1, 1, 2, 2]], [], [[0, 0, 1, 1]]];
+    assert.deepEqual(present.buildSteps(regions, 3, { emptyPages: 'show' }),
+      [{ page: 0, region: 0 }, { page: 0, region: 1 }, { page: 1, region: null }, { page: 2, region: 0 }]);
+    const skip = present.buildSteps(regions, 3, { emptyPages: 'skip' });
+    assert.deepEqual(skip, [{ page: 0, region: 0 }, { page: 0, region: 1 }, { page: 2, region: 0 }]);
+    assert.equal(present.startStep(skip, 1), 2); // 1쪽(영역 없음, 건너뜀)에서 시작 → 그다음 쪽
+    assert.equal(present.startStep(skip, 9), 2);
+  },
+  async '발표 화면 맞춤·확대: 가운데 맞춤, 붙잡은 점은 그대로, Ctrl 은 미세'() {
+    const v = present.fitView([100, 100, 300, 200], { w: 1000, h: 1000 }, 0);
+    assert.deepEqual([v.z, v.ox + 100 * v.z, v.oy + 100 * v.z], [5, 0, 250]); // 폭에 맞춤, 세로 가운데
+    const z = present.zoomAt(v, 2, 400, 300);
+    assert.deepEqual([z.z, (400 - z.ox) / z.z, (300 - z.oy) / z.z], [10, (400 - v.ox) / v.z, (300 - v.oy) / v.z]);
+    assert.equal(present.wheelFactor(-100, false), 1.2);
+    assert.equal(present.wheelFactor(-100, true), 1.05);
+    assert.ok(Math.abs(present.wheelFactor(100, false) - 1 / 1.2) < 1e-12);
+    assert.equal(present.wheelFactor(0, false), 1);
   },
 };
 

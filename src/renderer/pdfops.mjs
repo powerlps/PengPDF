@@ -1,11 +1,16 @@
 // PDF 페이지 조작 (pdf-lib). 모든 함수는 바이트를 받아 새 바이트를 돌려준다.
 // 렌더러와 Node 테스트가 같은 파일을 쓰도록 상대 경로로 pdf-lib 를 가져온다.
-import { PDFDocument, degrees } from '../../node_modules/pdf-lib/dist/pdf-lib.esm.js';
+import { PDFDocument, PDFName, PDFArray, PDFNumber, PDFDict, PDFPageLeaf, degrees } from '../../node_modules/pdf-lib/dist/pdf-lib.esm.js';
+import { normalizeOptions, normRect } from './present.mjs';
 
 const load = (bytes) => PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
 
-// 0쪽 문서를 저장할 때 pdf-lib 가 빈 쪽을 붙이지 않도록 한다
-const save = (doc) => doc.save({ addDefaultPage: false });
+// 0쪽 문서를 저장할 때 pdf-lib 가 빈 쪽을 붙이지 않도록 한다.
+// 저장할 때마다 문서 정보의 발표 영역 개수를 실제와 맞춘다 (쪽을 지우거나 다른 문서로 복사해도 맞게)
+const save = (doc) => {
+  syncRegionCount(doc);
+  return doc.save({ addDefaultPage: false });
+};
 
 const norm = (deg) => ((deg % 360) + 360) % 360;
 
@@ -234,4 +239,72 @@ export function inkBounds({ data, width, height }, { threshold = 200, minShare =
   const x0 = first(cols, colMin);
   if (y0 < 0 || x0 < 0) return null;
   return { x0: x0 / width, y0: y0 / height, x1: (last(cols, colMin) + 1) / width, y1: (last(rows, rowMin) + 1) / height };
+}
+
+// ---------- 발표 영역 ----------
+// 쪽마다 /PengPDFRegions [[x0 y0 x1 y1] ...] (PDF 기본 좌표, 회전·자르기와 상관없음) → 쪽을 옮기거나 복사해도 따라간다.
+// 문서 설정은 카탈로그의 /PengPDFPresentation << /Show /region|/context /Mask /black|/white /EmptyPages /show|/skip >>
+const REGIONS_KEY = PDFName.of('PengPDFRegions');
+const PRESENT_KEY = PDFName.of('PengPDFPresentation');
+// 문서 정보(Info)에 영역 개수 표시: 파일 전체를 읽지 않고(pdf.js 메타데이터로) 영역이 있는지 알 수 있게
+export const REGION_COUNT_INFO = 'PengPDFRegionCount';
+
+const nameOf = (dict, key) => {
+  const v = dict && dict.get(PDFName.of(key));
+  return v instanceof PDFName ? v.decodeText() : undefined;
+};
+
+function syncRegionCount(doc) {
+  let n = 0;
+  // doc.getPages() 는 removePage 뒤에도 지운 쪽을 들고 있어(pdf-lib) 쪽 트리를 직접 훑는다
+  doc.catalog.Pages().traverse((node) => {
+    if (node instanceof PDFPageLeaf) n += node.lookupMaybe(REGIONS_KEY, PDFArray)?.size() || 0;
+  });
+  const key = PDFName.of(REGION_COUNT_INFO);
+  if (n) { doc.getInfoDict().set(key, PDFNumber.of(n)); return; }
+  const ref = doc.context.trailerInfo.Info;
+  const info = ref && doc.context.lookup(ref);
+  if (info instanceof PDFDict && info.has(key)) info.delete(key);
+}
+
+/** 문서 정보의 발표 영역 개수 (테스트·점검용) */
+export async function regionCountInfo(bytes) {
+  const doc = await load(bytes);
+  const ref = doc.context.trailerInfo.Info;
+  const info = ref && doc.context.lookup(ref);
+  return (info instanceof PDFDict && info.lookupMaybe(PDFName.of(REGION_COUNT_INFO), PDFNumber)?.asNumber()) || 0;
+}
+
+/** 발표 영역과 설정 읽기: { regions: 쪽마다 [[x0,y0,x1,y1], ...], options } */
+export async function getPresentation(bytes) {
+  const doc = await load(bytes);
+  const regions = doc.getPages().map((page) => {
+    const arr = page.node.lookupMaybe(REGIONS_KEY, PDFArray);
+    if (!arr) return [];
+    const out = [];
+    for (let i = 0; i < arr.size(); i++) {
+      const r = arr.lookupMaybe(i, PDFArray);
+      if (!r || r.size() !== 4) continue;
+      const nums = [0, 1, 2, 3].map((k) => r.lookupMaybe(k, PDFNumber)?.asNumber());
+      if (nums.every(Number.isFinite)) out.push(normRect(nums));
+    }
+    return out;
+  });
+  const d = doc.catalog.lookupMaybe(PRESENT_KEY, PDFDict);
+  const options = normalizeOptions({ show: nameOf(d, 'Show'), mask: nameOf(d, 'Mask'), emptyPages: nameOf(d, 'EmptyPages') });
+  return { regions, options };
+}
+
+/** 발표 영역과 설정 쓰기. regions 의 길이는 쪽 수와 같아야 한다 (빈 쪽은 []) */
+export async function setPresentation(bytes, { regions, options }) {
+  const doc = await load(bytes);
+  const ctx = doc.context;
+  doc.getPages().forEach((page, i) => {
+    const list = (regions[i] || []).map(normRect);
+    if (!list.length) { page.node.delete(REGIONS_KEY); return; }
+    page.node.set(REGIONS_KEY, ctx.obj(list.map((r) => r.map((v) => Math.round(v * 100) / 100))));
+  });
+  const o = normalizeOptions(options);
+  doc.catalog.set(PRESENT_KEY, ctx.obj({ Show: PDFName.of(o.show), Mask: PDFName.of(o.mask), EmptyPages: PDFName.of(o.emptyPages) }));
+  return save(doc);
 }

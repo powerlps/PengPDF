@@ -7,6 +7,9 @@ import { Strip } from './strip.js';
 import { RenderQueue } from './render-queue.js';
 import { openPrintDialog, PAPERS } from './print-dialog.js';
 import { openCropDialog } from './crop-dialog.js';
+import { Regions } from './regions.js';
+import { startPresentation, isPresenting } from './presenter.js';
+import { PRESENT_DEFAULTS } from './present.mjs';
 
 const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.66, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6];
 const ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -71,6 +74,7 @@ export class Pane {
     this.queue = new RenderQueue(this);
     this.thumbs = new Strip(this, $('.thumbs'), 'thumb');
     this.main = new Strip(this, $('.main'), 'main');
+    this.rg = new Regions(this); // 발표 영역
 
     this.bytes = null; // 문서 전체 바이트 (파일에서 연 문서는 필요할 때까지 읽지 않음)
     this.src = null; // 파일에서 열고 아직 바꾸지 않은 문서: { path, size, stamp } — 필요한 부분만 읽는다
@@ -79,6 +83,7 @@ export class Pane {
     this.dirty = false;
     this.pdf = null;
     this.sizes = []; // 쪽마다 [폭, 높이] (pt, 회전 반영)
+    this.vps = []; // 쪽마다 pdf.js 배율 1 viewport (보이는 쪽 좌표 ↔ PDF 좌표)
     this.selected = new Set();
     this.anchor = null;
     this.current = 0;
@@ -198,11 +203,13 @@ export class Pane {
     let bytes = src ? null : input;
     let pdf = null;
     const sizes = [];
+    const vps = [];
     try {
       pdf = src ? await openPdfFile(src) : await openPdf(bytes);
       for (let i = 1; i <= pdf.numPages; i++) {
         const vp = (await pdf.getPage(i)).getViewport({ scale: 1 });
         sizes.push([vp.width, vp.height]);
+        vps.push(vp);
       }
     } catch (err) {
       // 0쪽 문서는 pdf.js 가 열지 못하므로 pdf-lib 로 확인
@@ -212,11 +219,12 @@ export class Pane {
       pdf = null;
     }
     this.endCrop(); // 문서가 바뀌면 고른 영역이 맞지 않으므로
+    this.rg.stop();
     const mainTop = this.main.el.scrollTop;
     const thumbTop = this.thumbs.el.scrollTop;
     const old = this.pdf;
     this.queue.reset();
-    Object.assign(this, { bytes, src, path, name, dirty, pdf, sizes });
+    Object.assign(this, { bytes, src, path, name, dirty, pdf, sizes, vps });
     this.selected = new Set(select.filter((i) => i < sizes.length));
     this.anchor = select.length ? select[0] : null;
     this.current = keepView ? clamp(current, 0, Math.max(0, sizes.length - 1)) : 0;
@@ -230,6 +238,7 @@ export class Pane {
       this.thumbs.el.scrollTop = 0;
     }
     if (old) old.loadingTask.destroy();
+    this.rg.reload();
     ctx.refresh();
     ctx.updateWindow();
   }
@@ -246,11 +255,13 @@ export class Pane {
 
   async unload() {
     this.endCrop();
+    this.rg.stop();
     if (this.pdf) this.pdf.loadingTask.destroy();
-    Object.assign(this, { bytes: null, src: null, path: null, name: '', dirty: false, pdf: null, sizes: [], current: 0, suggestedPath: null });
+    Object.assign(this, { bytes: null, src: null, path: null, name: '', dirty: false, pdf: null, sizes: [], vps: [], current: 0, suggestedPath: null });
     this.selected.clear();
     this.history = [];
     this.rebuild();
+    this.rg.reload();
     ctx.refresh();
     ctx.updateWindow();
   }
@@ -757,6 +768,7 @@ export class Pane {
   /** 자르기 도구 켜기: 본문에서 남길 영역을 끌어서 고른 뒤 Enter */
   startCrop() {
     if (!this.count || ctx.busy) return;
+    if (this.rg.editing) { ctx.status('발표 영역 지정을 먼저 끝내 주세요. (완료 Enter · 취소 Esc)', 'error'); return; }
     if (this.cropping) { this.endCrop(); return; }
     Object.values(ctx.panes).forEach((p) => { if (p !== this && p.cropping) p.endCrop(); });
     this.cropping = true;
@@ -942,6 +954,18 @@ export class Pane {
     });
   }
 
+  // ---------- 발표 ----------
+  /** 발표 영역 지정 켜기/끄기 */
+  startRegions() { return this.rg.start(); }
+
+  /** 발표 시작: 지정 중이면 그 영역으로 (저장 전에 미리 보기) */
+  async present() {
+    if (!this.count || isPresenting()) return;
+    await this.rg.ready;
+    const data = this.rg.current || { regions: this.sizes.map(() => []), options: { ...PRESENT_DEFAULTS } };
+    await startPresentation(this, data);
+  }
+
   toggleThumbs() {
     const hidden = this.root.classList.toggle('no-thumbs');
     localStorage.setItem(`thumbs-hidden-${this.side}`, hidden ? '1' : '0');
@@ -982,10 +1006,16 @@ export class Pane {
       delete: () => this.remove(),
       send: () => this.send(),
       extract: () => this.extract(),
+      rgSettings: () => this.rg.settings(),
+      rgClear: () => this.rg.clearAll(),
+      rgPresent: () => this.present(),
+      rgDone: () => this.rg.finish(),
+      rgCancel: () => this.rg.finish({ apply: false }),
     };
     this.bindCropEvents();
     this.bindVScroll();
     this.bindTextEvents();
+    this.rg.bind();
     this.root.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-act]');
       if (b && acts[b.dataset.act]) acts[b.dataset.act]();
