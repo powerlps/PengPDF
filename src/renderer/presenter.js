@@ -4,6 +4,7 @@
 // 그리기: 쪽 전체를 한 번 그려 둔 그림(base)을 CSS 변환으로 바로 따라 움직이고, 움직임이 멈추면
 // 화면에 보이는 부분만 화면 해상도로 다시 그린 그림(detail)을 얹는다 → 확대해도 또렷하고 반응이 빠르다.
 import { buildSteps, startStep, fitView, zoomAt, wheelFactor, normalizeOptions, toViewportRect } from './present.mjs';
+import { shortcuts } from './shortcuts-dialog.js';
 
 const BASE_MAX_PIXELS = 12e6; // 쪽 전체 그림의 최대 화소 수
 const DETAIL_DELAY = 120; // 움직임이 멈추고 이만큼 뒤에 또렷하게 다시 그림(ms)
@@ -231,18 +232,20 @@ class Presenter {
   bind() {
     const el = this.el;
     this.onKey = (e) => {
-      const k = e.key;
+      // 키는 단축키 설정을 따른다
       const act = {
-        Escape: () => this.close(),
-        ArrowRight: () => this.go(1), ArrowDown: () => this.go(1), PageDown: () => this.go(1), ' ': () => this.go(1), Enter: () => this.go(1),
-        ArrowLeft: () => this.go(-1), ArrowUp: () => this.go(-1), PageUp: () => this.go(-1), Backspace: () => this.go(-1),
-        Home: () => this.goTo(0), End: () => this.goTo(this.steps.length - 1),
-        '+': () => this.zoom(1.2), '=': () => this.zoom(1.2), '-': () => this.zoom(1 / 1.2),
-        0: () => this.refit(), r: () => this.refit(), R: () => this.refit(),
-      }[k];
+        pEnd: () => this.close(),
+        pNext: () => this.go(1),
+        pPrev: () => this.go(-1),
+        pFirst: () => this.goTo(0),
+        pLast: () => this.goTo(this.steps.length - 1),
+        pZoomIn: () => this.zoom(1.2),
+        pZoomOut: () => this.zoom(1 / 1.2),
+        pFit: () => this.refit(),
+      }[shortcuts.actionFor(e, 'present')];
       // 발표 중에는 앱의 다른 단축키가 움직이지 않게 모두 여기서 받는다
       e.stopImmediatePropagation();
-      if (!act || e.altKey) return;
+      if (!act) return;
       e.preventDefault();
       act();
     };

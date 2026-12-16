@@ -403,3 +403,23 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
 .ps-preview[data-show="region"] .ps-region { background: #fff repeating-linear-gradient(#fff 0 9px, #c9c9c9 9px 10px); background-position: 0 -52px; outline: 0; }
 .ps-preview[data-show="region"][data-mask="white"] { background: #fff; }
 .present-dialog label { display: block; }
+
+/* ---------- 단축키 설정 창 ---------- */
+.keys-dialog { width: 640px; max-width: calc(100vw - 24px); display: flex; flex-direction: column; max-height: calc(100vh - 40px); }
+.ks-list { flex: 1; min-height: 160px; overflow-y: auto; padding: 4px 14px 8px; background: #fff; border-top: 1px solid #d5d5d5; outline: none; }
+.ks-group { margin: 10px 0 3px; padding-bottom: 2px; font-weight: bold; color: #2c5592; border-bottom: 1px solid #dfe5ee; }
+.ks-row { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 1px 4px; border-radius: 3px; }
+.ks-row:hover { background: #f3f7fc; }
+.ks-row.capturing { background: #fff4e0; box-shadow: inset 0 0 0 1px #e8a33c; }
+.ks-label { width: 150px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ks-keys { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
+.ks-key { display: inline-flex; align-items: center; gap: 2px; height: 22px; padding: 0 2px 0 7px; background: #f4f6f9; border: 1px solid #b9c3d1; border-bottom-width: 2px; border-radius: 4px; font: 12px Consolas, "Malgun Gothic", monospace; white-space: nowrap; }
+.ks-del { width: 16px; height: 16px; padding: 0; border: 0; background: transparent; color: #8a94a3; font-size: 10px; line-height: 16px; border-radius: 3px; cursor: default; }
+.ks-del:hover { background: #d9372b; color: #fff; }
+.ks-none { color: #aaa; }
+.ks-wait { color: #b05a00; font-weight: bold; }
+.ks-row .btn.ks-add { min-width: 28px; padding: 0; font-weight: bold; }
+.ks-row .btn.ks-def { min-width: 0; padding: 0 8px; }
+.ks-row.fixed .ks-fixed { flex: 1; color: #555; }
+.ks-note { min-height: 18px; padding: 5px 14px 0; color: #333; }
+.ks-note.warn { color: #b05a00; }

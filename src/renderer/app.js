@@ -6,6 +6,7 @@ import { Pane } from './pane.js';
 import { openPrintDialog, currentPaper } from './print-dialog.js';
 import { openCropDialog } from './crop-dialog.js';
 import { isPresenting } from './presenter.js';
+import { shortcuts, openShortcutsDialog, updateTooltips } from './shortcuts-dialog.js';
 
 // ---------- 상태 줄 ----------
 const statusEl = document.getElementById('status');
@@ -35,6 +36,7 @@ ctx.task = async (label, fn) => {
 const toolbar = document.getElementById('toolbar');
 applyIcons(toolbar);
 applyIcons(document.getElementById('print-dlg'));
+applyIcons(document.getElementById('keys-dlg'));
 const tb = Object.fromEntries([...toolbar.querySelectorAll('button[data-act]')].map((b) => [b.dataset.act, b]));
 
 const toolActs = {
@@ -55,6 +57,7 @@ const toolActs = {
   send: (p) => p.send(),
   dual: () => ctx.setDual(!document.body.classList.contains('dual')),
   swap: () => ctx.swapPanes(),
+  shortcuts: () => openShortcutsDialog(),
 };
 toolbar.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-act]');
@@ -178,15 +181,42 @@ splitter.addEventListener('pointerdown', (e) => {
 });
 splitter.addEventListener('dblclick', () => { ctx.panes.left.root.style.flex = ''; });
 
-// ---------- 단축키 ----------
+// ---------- 단축키 (바꿀 수 있음: 단축키 설정 창) ----------
+/** 단축키로 하는 일. 돌려준 값이 false 면 키를 원래대로 둔다 (예: 고른 글자가 없을 때 Ctrl+C) */
+const keyActs = {
+  ...toolActs,
+  copyText: () => {
+    // 본문에서 끌어 고른 글자 복사 (어느 창이든 고른 글자가 있는 쪽)
+    const from = Object.values(ctx.panes).find((x) => x.selectedText());
+    if (!from) return false;
+    from.copyText();
+    return true;
+  },
+  selectAll: (p) => p.setSelection([...Array(p.count).keys()]),
+  delete: (p) => { if (!p.targets.length) return false; p.remove(); return true; },
+  clearSel: (p) => { hideMenu(); p.setSelection([]); document.getSelection().removeAllRanges(); return false; },
+  nextPage: (p) => p.goTo(p.current + 1),
+  prevPage: (p) => p.goTo(p.current - 1, { atEnd: false }),
+  firstPage: (p) => p.goTo(0),
+  lastPage: (p) => p.goTo(p.count - 1),
+  zoomIn: (p) => p.zoomStep(1),
+  zoomOut: (p) => p.zoomStep(-1),
+  fitWidth: (p) => p.chooseZoom('width'),
+  fitPage: (p) => p.chooseZoom('page'),
+};
+// 막혀 있는 버튼(문서 없음 등)과 같은 기능은 단축키로도 하지 않는다
+const needsButton = new Set(['save', 'saveAs', 'undo', 'print', 'rotL', 'rotR', 'autoRotate', 'delete', 'crop', 'regions', 'present', 'extract', 'send', 'swap']);
+const DIALOGS = ['print-dlg', 'crop-dlg', 'present-dlg', 'keys-dlg'];
+
 document.addEventListener('keydown', (e) => {
   const p = ctx.active;
   const key = e.key.toLowerCase();
   const typing = e.target.closest && e.target.closest('input, select, textarea');
   if (isPresenting()) return; // 발표 화면이 직접 받는다
-  if (['print-dlg', 'crop-dlg', 'present-dlg'].some((id) => !document.getElementById(id).hidden)) return; // 대화상자가 떠 있으면 단축키 쉼
-  if (key === 'f5' || (e.ctrlKey && key === 'l')) { e.preventDefault(); p.present(); return; }
-  // 발표 영역 지정 중: Enter 완료, Esc 취소, Del 고른 영역 지우기
+  if (DIALOGS.some((id) => !document.getElementById(id).hidden)) return; // 대화상자가 떠 있으면 단축키 쉼
+  const id = shortcuts.actionFor(e, 'main');
+  if (id === 'present') { e.preventDefault(); p.present(); return; }
+  // 발표 영역 지정 중: Enter 완료, Esc 취소, Del 고른 영역 지우기 (바꿀 수 없음)
   if (p.rg.editing && !typing) {
     if (key === 'enter') { e.preventDefault(); p.rg.finish(); return; }
     if (key === 'escape') { e.preventDefault(); p.rg.finish({ apply: false }); return; }
@@ -194,24 +224,13 @@ document.addEventListener('keydown', (e) => {
   }
   if (p.cropping && !typing && key === 'enter') { e.preventDefault(); p.cropDialog(); return; }
   if (p.cropping && key === 'escape') { e.preventDefault(); p.endCrop(); ctx.status('자르기를 취소했습니다.'); return; }
-  if (e.ctrlKey && key === 'o') { e.preventDefault(); p.open(); }
-  else if (e.ctrlKey && key === 'p') { e.preventDefault(); p.print(); }
-  else if (e.ctrlKey && key === 's') { e.preventDefault(); if (e.shiftKey) p.saveAs(); else p.save(); }
-  else if (e.ctrlKey && key === 'z') { e.preventDefault(); p.undo(); }
-  else if (typing) { /* 입력 중에는 아래 단축키를 쓰지 않음 */ }
-  else if (e.ctrlKey && key === 'c') {
-    // 본문에서 끌어 고른 글자 복사 (어느 창이든 고른 글자가 있는 쪽)
-    const from = Object.values(ctx.panes).find((x) => x.selectedText());
-    if (from) { e.preventDefault(); from.copyText(); }
-  }
-  else if (e.ctrlKey && key === 'a') { e.preventDefault(); p.setSelection([...Array(p.count).keys()]); }
-  else if (key === 'delete' && p.targets.length) { e.preventDefault(); p.remove(); }
-  else if (key === 'escape') { hideMenu(); p.setSelection([]); document.getSelection().removeAllRanges(); }
-  else if (key === 'pagedown' || key === 'arrowright') { e.preventDefault(); p.goTo(p.current + 1); }
-  else if (key === 'pageup' || key === 'arrowleft') { e.preventDefault(); p.goTo(p.current - 1, { atEnd: false }); }
-  else if (key === 'home' && e.ctrlKey) { e.preventDefault(); p.goTo(0); }
-  else if (key === 'end' && e.ctrlKey) { e.preventDefault(); p.goTo(p.count - 1); }
+  if (!id || !keyActs[id]) return;
+  const a = shortcuts.action(id);
+  if (typing && !a.input) return; // 입력 칸에서는 글자 입력이 먼저
+  if (needsButton.has(id) && tb[id] && tb[id].disabled) { e.preventDefault(); return; }
+  if (keyActs[id](p) !== false) e.preventDefault();
 });
+updateTooltips(); // 처음: 버튼 도움말에 지금 키
 
 // 시작할 때 / 실행 중에 넘겨받은 파일: 빈 창부터 채운다
 async function openIncoming(files) {
@@ -389,6 +408,18 @@ if (new URLSearchParams(location.search).has('selftest')) {
     const R = ctx.panes.right;
     await R.present();
     await wait(1500);
+    return true;
+  };
+  // 아홉 번째 화면: 단축키 설정 창 (Ctrl+L 을 옮긴 뒤, 확인 전)
+  window.__scene9 = async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); // 발표 끝
+    await wait(300);
+    tb.shortcuts.click();
+    const kd = document.getElementById('keys-dlg');
+    kd.querySelector('.ks-row[data-id="regions"] .ks-add').click();
+    kd.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', code: 'KeyL', ctrlKey: true, bubbles: true }));
+    kd.querySelector('.ks-row[data-id="pNext"] .ks-add').click();
+    await wait(500);
     return true;
   };
   window.__scene5 = async () => {
@@ -894,6 +925,39 @@ if (new URLSearchParams(location.search).has('selftest')) {
       await L.undo();
       await L.rg.ready;
       check('되돌리기 → 영역 없음·배지 없음', [L.rg.data.regions.flat().length, L.thumbs.items.some((el2) => !el2.querySelector('.rg-badge').hidden)], [0, false]);
+    }
+    // 단축키 설정 창: Ctrl+L 을 [발표 시작]에서 [발표 영역 지정]으로 옮기기 → 실제로 동작 → 모두 기본값
+    {
+      const kd = document.getElementById('keys-dlg');
+      const row = (id) => kd.querySelector(`.ks-row[data-id="${id}"]`);
+      const chips = (id) => [...row(id).querySelectorAll('.ks-key')].map((c) => c.textContent.replace('✕', ''));
+      const fake = (key, code, m = {}) => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...m });
+      tb.shortcuts.click();
+      check('단축키 창 열림 · 기능마다 한 줄', [kd.hidden, kd.querySelectorAll('.ks-row[data-id]').length > 30, chips('present')], [false, true, ['F5', 'Ctrl+L']]);
+      row('regions').querySelector('.ks-add').click();
+      check('[+] → 키 기다림', row('regions').classList.contains('capturing'), true);
+      kd.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', code: 'ControlLeft', ctrlKey: true, bubbles: true }));
+      check('Ctrl 만 누르면 계속 기다림', row('regions').classList.contains('capturing'), true);
+      kd.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', code: 'KeyL', ctrlKey: true, bubbles: true }));
+      check('Ctrl+L 을 옮겨 옴 (겹치면 알려 줌)', [chips('regions'), chips('present'), kd.querySelector('#ks-note').classList.contains('warn')], [['Ctrl+L'], ['F5'], true]);
+      check('확인 전에는 아직 그대로', shortcuts.actionFor(fake('l', 'KeyL', { ctrlKey: true })), 'present');
+      kd.querySelector('#ks-ok').click();
+      check('확인 → 반영·버튼 도움말', [kd.hidden, shortcuts.actionFor(fake('l', 'KeyL', { ctrlKey: true })), / \(F5\)$/.test(tb.present.title), /Ctrl\+L/.test(tb.regions.title)], [true, 'regions', true, true]);
+      check('바꾼 것만 저장', JSON.parse(localStorage.getItem('shortcuts')), { present: ['F5'], regions: ['Ctrl+L'] });
+      ctx.setActive(L);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', code: 'KeyL', ctrlKey: true, bubbles: true }));
+      for (let k = 0; k < 40 && !L.rg.editing; k++) await wait(50);
+      check('바꾼 키로 동작 (Ctrl+L → 발표 영역 지정)', [L.rg.editing, isPresenting()], [true, false]);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(100);
+      tb.shortcuts.click();
+      row('open').querySelector('.ks-del').click();
+      kd.querySelector('#ks-cancel').click();
+      check('취소 → 안 바뀜', shortcuts.bindings.open, ['Ctrl+O']);
+      tb.shortcuts.click();
+      kd.querySelector('#ks-reset').click();
+      kd.querySelector('#ks-ok').click();
+      check('모두 기본값 → 저장 지움', [localStorage.getItem('shortcuts'), shortcuts.actionFor(fake('l', 'KeyL', { ctrlKey: true }))], [null, 'present']);
     }
     // 인쇄 결과를 오른쪽 창에 열어 화면으로 확인
     R.dirty = false;

@@ -34,6 +34,8 @@ export const ICONS = {
   // 발표 영역: 쪽 위 점선 상자 + 번호
   regions: svg(`${PAGE}<rect x="6.5" y="8" width="7" height="6" fill="#fde7d2" stroke="#d35400" stroke-dasharray="1.6 1"/><circle cx="6.5" cy="8" r="2.6" fill="#d35400"/><path d="M6 6.8l.9-.5v3.4" stroke="#fff" stroke-width=".9" fill="none"/>`),
   presentSettings: svg(`<rect x="1.5" y="2.5" width="17" height="11" rx="1" fill="#fff" stroke="#566070"/><rect x="5" y="5" width="7" height="5.5" fill="#222"/><rect x="7" y="6.5" width="3" height="2.5" fill="#fff"/><circle cx="15" cy="15" r="3.4" fill="#7d8796"/><circle cx="15" cy="15" r="1.3" fill="#fff"/>`),
+  // 단축키: 키보드
+  keyboard: svg(`<rect x="1" y="5" width="18" height="11" rx="1.5" fill="#fff" stroke="#566070"/><path d="M3.5 7.5h1.5M6.5 7.5H8M9.5 7.5H11M12.5 7.5H14M15 7.5h1.5M3.5 10.2h1.5M6.5 10.2H8M9.5 10.2H11M12.5 10.2H14M15 10.2h1.5" stroke="#3d6db3" stroke-width="1.6"/><path d="M6 13h8" stroke="#566070" stroke-width="1.6"/>`),
   copy: svg(`<rect x="2.5" y="2.5" width="10" height="12" fill="#fff" stroke="#6f7c8e"/><rect x="7.5" y="5.5" width="10" height="12" fill="#fff" stroke="#3d6db3"/><path d="M9.5 9h6M9.5 11.5h6M9.5 14h4" stroke="#9aa9bd"/>`),
   selectAll: svg(`<rect x="2.5" y="2.5" width="15" height="15" fill="none" stroke="#3d6db3" stroke-dasharray="2 1.5"/><path d="M6 10l3 3 5-6" fill="none" stroke="#2d8a2d" stroke-width="2"/>`),
 };

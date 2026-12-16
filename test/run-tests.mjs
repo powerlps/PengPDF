@@ -5,6 +5,7 @@ import { PDFDocument, degrees } from 'pdf-lib';
 import * as ops from '../src/renderer/pdfops.mjs';
 import { placement, filterPages } from '../src/renderer/layout.mjs';
 import * as present from '../src/renderer/present.mjs';
+import * as sk from '../src/renderer/shortcuts.mjs';
 
 const fx = (n) => new Uint8Array(readFileSync(new URL(`./fixtures/${n}`, import.meta.url)));
 // labeled-a: 폭 400,410,...  labeled-b: 폭 405,415,...  → 폭으로 쪽 이름을 되찾는다
@@ -215,6 +216,56 @@ const tests = {
     assert.equal(present.wheelFactor(-100, true), 1.05);
     assert.ok(Math.abs(present.wheelFactor(100, false) - 1 / 1.2) < 1e-12);
     assert.equal(present.wheelFactor(0, false), 1);
+  },
+  async '단축키 이름: 글자는 코드로(한글 입력 중에도 같음), 기호는 Shift 빼고'() {
+    const ev = (key, code, m = {}) => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...m });
+    assert.equal(sk.comboFromEvent(ev('s', 'KeyS', { ctrlKey: true })), 'Ctrl+S');
+    assert.equal(sk.comboFromEvent(ev('ㄴ', 'KeyS', { ctrlKey: true, shiftKey: true })), 'Ctrl+Shift+S');
+    assert.equal(sk.comboFromEvent(ev('Process', 'KeyL')), '');
+    assert.equal(sk.comboFromEvent(ev('Control', 'ControlLeft', { ctrlKey: true })), '');
+    assert.equal(sk.comboFromEvent(ev('+', 'Equal', { shiftKey: true })), '+');
+    assert.equal(sk.comboFromEvent(ev('+', 'Equal', { shiftKey: true, ctrlKey: true })), 'Ctrl++');
+    assert.equal(sk.comboFromEvent(ev(' ', 'Space')), 'Space');
+    assert.equal(sk.comboFromEvent(ev('PageDown', 'PageDown')), 'PageDown');
+    assert.equal(sk.comboFromEvent(ev('ArrowRight', '')), 'ArrowRight'); // 코드 없는 가짜 키(자체 점검)
+    assert.equal(sk.comboFromEvent(ev('r', '')), 'R');
+    assert.equal(sk.prettyCombo('Ctrl+ArrowRight'), 'Ctrl+→');
+    assert.equal(sk.prettyCombo('Ctrl++'), 'Ctrl++');
+    assert.equal(sk.prettyCombo('+'), '+');
+    assert.equal(sk.prettyCombo('Escape'), 'Esc');
+  },
+  async '단축키 설정: 바꾼 것만 저장, 옮기기·지우기, 틀린 값 버림'() {
+    const d = sk.defaultBindings();
+    assert.deepEqual(sk.diffBindings(d), {});
+    // 같은 화면에서 쓰던 키는 옮겨 온다
+    const r = sk.assignKey(d, 'regions', 'Ctrl+L');
+    assert.equal(r.movedFrom, 'present');
+    assert.deepEqual([r.bindings.present, r.bindings.regions], [['F5'], ['Ctrl+L']]);
+    assert.deepEqual(d.present, ['F5', 'Ctrl+L']); // 원래 것은 그대로
+    // 발표 화면과 평소 화면은 따로
+    const r2 = sk.assignKey(d, 'pNext', 'Delete');
+    assert.equal(r2.movedFrom, null);
+    assert.ok(r2.bindings.delete.includes('Delete'));
+    const saved = JSON.stringify(sk.diffBindings(r.bindings));
+    assert.deepEqual(JSON.parse(saved), { present: ['F5'], regions: ['Ctrl+L'] });
+    const back = sk.loadBindings(saved);
+    assert.deepEqual([back.present, back.regions, back.open], [['F5'], ['Ctrl+L'], ['Ctrl+O']]);
+    assert.equal(sk.buildKeymap(back).main.get('Ctrl+L'), 'regions');
+    assert.equal(sk.buildKeymap(back).present.get('Escape'), 'pEnd');
+    assert.deepEqual(sk.removeKey(back, 'present', 'F5').present, []);
+    // 틀린 값·모르는 기능·쓸 수 없는 키·겹친 키
+    const bad = sk.loadBindings({ nope: ['F2'], open: 'x', save: ['Tab', 'F2', 5], print: ['F2'] });
+    assert.deepEqual([bad.open, bad.save, bad.print], [['Ctrl+O'], ['F2'], []]);
+    assert.deepEqual(sk.loadBindings('{깨진 JSON'), d);
+    assert.equal(sk.assignKey(d, 'open', 'Tab').bindings.open.length, 1);
+    assert.equal(sk.keysLabel(d, 'nextPage'), 'PgDn · →');
+    assert.ok(sk.isDefault(d, 'open') && !sk.isDefault(r.bindings, 'present'));
+  },
+  async '단축키 기본값: 같은 화면 안에서 겹치는 키 없음'() {
+    for (const scope of ['main', 'present']) {
+      const all = sk.ACTIONS.filter((a) => a.scope === scope).flatMap((a) => a.keys);
+      assert.equal(new Set(all).size, all.length, scope);
+    }
   },
 };
 
