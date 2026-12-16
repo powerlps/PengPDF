@@ -60,11 +60,18 @@ export class RenderQueue {
       this.pending.delete(best);
       this.running.set(best, job);
       const pdf = this.pane.pdf;
+      let failed = false;
       job.strip.draw(job.i)
-        .catch((err) => console.error(err))
+        .catch((err) => { failed = true; console.error(err); })
         .finally(() => {
           this.running.delete(best);
-          if (pdf === this.pane.pdf) this.touch(job.i);
+          if (pdf === this.pane.pdf) {
+            this.touch(job.i);
+            // 그리는 사이 배율이 바뀌었으면 그 그림은 버려졌다. 그 동안 온 다시 그리기 요청은
+            // (그리는 중이라) 무시됐으므로 여기서 다시 청한다 → 빈 쪽으로 남지 않음.
+            // 그리기 자체가 실패한 쪽은 되풀이하지 않는다
+            if (!failed && job.strip.near.has(job.i)) job.strip.request(job.i);
+          }
           this.pump();
         });
     }

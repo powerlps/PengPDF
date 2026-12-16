@@ -394,6 +394,21 @@ if (new URLSearchParams(location.search).has('selftest')) {
     await L.openPath(fx('labeled-a.pdf'));
     check('축소판·본문 쪽 수', [L.thumbs.items.length, L.main.items.length], [5, 5]);
 
+    // 그리는 도중에 배율이 바뀌어도(열자마자 창 폭이 바뀌는 경우) 그 쪽을 다시 그린다 → 빈 쪽으로 남지 않음
+    {
+      const el = L.main.items[0];
+      await wait(300);
+      for (let k = 0; k < 200 && (L.queue.running.size || L.queue.pending.size); k++) await wait(25); // 열 때 그리기가 끝나길
+      el._gen = -1; // 아직 안 그린 것으로
+      L.main.near.add(0);
+      L.queue.want(L.main, 0); // 그리기 시작
+      const startedRunning = L.queue.running.has('main:0');
+      L.main.gen++; // 그리는 중에 배율이 바뀜 (layout 과 같은 일)
+      L.main.request(0); // → 다시 그려 달라는 요청 (그리는 중이라 예전에는 버려졌다)
+      for (let k = 0; k < 100 && el._gen !== L.main.gen; k++) await wait(50);
+      check('그리는 중 배율이 바뀌어도 다시 그림 (빈 쪽 없음)', [startedRunning, el._gen === L.main.gen], [true, true]);
+    }
+
     // 글자 고르기: 본문 첫 쪽에 투명 글자 층이 생기고, 끌어 고르면 그 글자가 나온다
     {
       const sheet = L.main.items[0].querySelector('.sheet');
