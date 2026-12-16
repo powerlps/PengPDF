@@ -374,11 +374,36 @@ ipcMain.handle('print:printer-props', async (e, name) => {
   if (process.platform !== 'win32') return false;
   const known = (await e.sender.getPrintersAsync()).some((p) => p.name === name);
   if (!known) return false; // 목록에 있는 프린터 이름만 넘긴다
-  const { spawn } = require('node:child_process');
+  const { spawn, execFile } = require('node:child_process');
   const child = spawn('rundll32.exe', ['printui.dll,PrintUIEntry', '/e', '/n', name], { detached: true, stdio: 'ignore' });
   child.unref();
+  let exited = false;
+  const closed = new Promise((resolve) => {
+    const end = () => { exited = true; resolve(); };
+    child.on('exit', end);
+    child.on('error', end);
+  });
+  // 설정 창은 다른 프로그램이라 PengPDF 창 뒤에 뜰 수 있다 → PengPDF 창을 "주인"으로 삼아 늘 그 앞에 두고,
+  // 닫을 때까지 PengPDF 창은 누를 수 없게 한다 (Acrobat 의 [속성]처럼)
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (win && child.pid) {
+    const owner = win.getNativeWindowHandle().readBigUInt64LE(0).toString();
+    const script = path.join(__dirname, 'front-window.ps1');
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
+      env: { ...process.env, PENGPDF_PID: String(child.pid), PENGPDF_TITLE: name, PENGPDF_OWNER: owner },
+      windowsHide: true, timeout: 20000,
+    }, (err, stdout) => {
+      if (err || !/ok/.test(stdout) || win.isDestroyed() || exited) return;
+      win.setEnabled(false);
+      closed.then(() => {
+        if (win.isDestroyed()) return;
+        win.setEnabled(true);
+        win.focus();
+      });
+    });
+  }
   // 설정 창을 닫으면(바뀐 용지를 다시 읽도록) 알린다
-  await new Promise((resolve) => { child.on('exit', resolve); child.on('error', resolve); });
+  await closed;
   return true;
 });
 
@@ -559,6 +584,50 @@ async function runSelftest() {
     } catch (err) {
       result.checks.push({ label: 'Ctrl+휠(실제 입력)', ok: false, actual: String(err) });
       result.ok = false;
+    }
+    // 프린터 [속성] 창: PengPDF 창 앞에 뜨고(주인 = PengPDF 창), 열려 있는 동안 PengPDF 창은 잠김, 닫으면 풀림
+    const PROPS_PRINTER = 'Microsoft Print to PDF';
+    const hasPdfPrinter = (await win.webContents.getPrintersAsync()).some((p) => p.name === PROPS_PRINTER);
+    if (process.platform === 'win32' && hasPdfPrinter) {
+      try {
+        const { execFile } = require('node:child_process');
+        const ps = (script, env = {}) => new Promise((resolve) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+          { windowsHide: true, timeout: 20000, env: { ...process.env, ...env } }, (err, so) => resolve(String(so || '').trim())));
+        const probe = `Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class PengProbe {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint c);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+}
+'@
+$h = [PengProbe]::GetForegroundWindow(); $sb = New-Object Text.StringBuilder 512; [void][PengProbe]::GetWindowText($h, $sb, 512)
+$owner = [PengProbe]::GetWindow($h, 4)
+@{ title = $sb.ToString(); owner = $owner.ToInt64().ToString() } | ConvertTo-Json -Compress
+if ($env:PENG_CLOSE -and $sb.ToString() -like '*${PROPS_PRINTER}*') { [void][PengProbe]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }`;
+        win.focus();
+        const done = win.webContents.executeJavaScript(`window.api.printerProps(${JSON.stringify(PROPS_PRINTER)})`);
+        let front = null;
+        let locked = null;
+        for (let k = 0; k < 40 && !(front && front.title.includes(PROPS_PRINTER)); k++) {
+          await new Promise((r) => setTimeout(r, 500));
+          try { front = JSON.parse(await ps(probe)); } catch { front = null; }
+        }
+        await new Promise((r) => setTimeout(r, 500));
+        locked = !win.isEnabled();
+        await ps(probe, { PENG_CLOSE: '1' }); // 확인했으면 닫는다
+        await Promise.race([done, new Promise((r) => setTimeout(r, 10000))]);
+        await new Promise((r) => setTimeout(r, 300));
+        const me = win.getNativeWindowHandle().readBigUInt64LE(0).toString();
+        const act = { front: front && front.title, ownerIsPengPDF: !!front && front.owner === me, lockedWhileOpen: locked, unlockedAfter: win.isEnabled() };
+        const ok = !!front && front.title.includes(PROPS_PRINTER) && act.ownerIsPengPDF && locked === true && act.unlockedAfter;
+        result.checks.push({ label: '프린터 [속성] 창이 PengPDF 앞에 뜨고, 닫을 때까지 PengPDF 잠김', ok, actual: act });
+        result.ok = result.ok && ok;
+      } catch (err) {
+        result.checks.push({ label: '프린터 [속성] 창', ok: false, actual: String(err) });
+        result.ok = false;
+      }
     }
   }
   try {
