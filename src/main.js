@@ -253,9 +253,23 @@ ipcMain.handle('app:confirm', async (e, { message, buttons }) => {
 // 숨은 인쇄 창(webContents.id) → { job, requester, onReady }
 const printJobs = new Map();
 
+/** Windows PowerShell 짧은 명령 실행 → 표준 출력 (실패하면 '') */
+function runPowerShell(script, env = {}) {
+  const { execFile } = require('node:child_process');
+  const full = `[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Drawing; ${script}`;
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', full], {
+      env: { ...process.env, ...env }, windowsHide: true, timeout: 15000,
+    }, (err, stdout) => resolve(err ? '' : stdout.trim()));
+  });
+}
+
 ipcMain.handle('print:printers', async (e) => {
   const list = await e.sender.getPrintersAsync();
-  return list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!p.isDefault }));
+  let def = list.find((p) => p.isDefault)?.name;
+  // Electron 이 Windows 기본 프린터를 알려 주지 않을 때가 있다 → Windows 에 직접 묻는다
+  if (!def && process.platform === 'win32') def = await runPowerShell('(New-Object System.Drawing.Printing.PrinterSettings).PrinterName');
+  return list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: p.name === def }));
 });
 
 /**
@@ -329,14 +343,42 @@ ipcMain.handle('print:run', async (e, job) => {
   }
 });
 
-/** [속성]: Windows 프린터 기본 설정 창 (여기서 바꾼 설정이 이후 인쇄에 쓰인다) */
+/** [속성]: Windows 프린터 기본 설정 창 (여기서 바꾼 설정이 이후 인쇄에 쓰인다). 창을 닫으면 끝난다 */
 ipcMain.handle('print:printer-props', async (e, name) => {
   if (process.platform !== 'win32') return false;
   const known = (await e.sender.getPrintersAsync()).some((p) => p.name === name);
   if (!known) return false; // 목록에 있는 프린터 이름만 넘긴다
   const { spawn } = require('node:child_process');
-  spawn('rundll32.exe', ['printui.dll,PrintUIEntry', '/e', '/n', name], { detached: true, stdio: 'ignore' }).unref();
+  const child = spawn('rundll32.exe', ['printui.dll,PrintUIEntry', '/e', '/n', name], { detached: true, stdio: 'ignore' });
+  child.unref();
+  // 설정 창을 닫으면(바뀐 용지를 다시 읽도록) 알린다
+  await new Promise((resolve) => { child.on('exit', resolve); child.on('error', resolve); });
   return true;
+});
+
+/**
+ * 프린터에 지금 설정된 용지 (Acrobat 처럼 [속성]에서 고른 사용자 설정 기준).
+ * 돌려주는 값: { name, w, h } mm (세로 기준), 읽지 못하면 null
+ */
+ipcMain.handle('print:printer-paper', async (e, name) => {
+  if (process.platform !== 'win32') return null;
+  const known = (await e.sender.getPrintersAsync()).some((p) => p.name === name);
+  if (!known) return null;
+  // 프린터 이름은 명령에 넣지 않고 환경 변수로 넘긴다
+  const out = await runPowerShell([
+    '$s = New-Object System.Drawing.Printing.PrinterSettings',
+    '$s.PrinterName = $env:PENGPDF_PRINTER',
+    '$p = $s.DefaultPageSettings.PaperSize',
+    '@{ name = $p.PaperName; w = $p.Width; h = $p.Height; valid = $s.IsValid } | ConvertTo-Json -Compress',
+  ].join('; '), { PENGPDF_PRINTER: name });
+  try {
+    const r = JSON.parse(out);
+    if (!r.valid || !(r.w > 0) || !(r.h > 0)) return null;
+    const mm = (v) => Math.round(v * 0.254 * 10) / 10; // 1/100 인치 → mm
+    return { name: r.name, w: Math.min(mm(r.w), mm(r.h)), h: Math.max(mm(r.w), mm(r.h)) };
+  } catch {
+    return null;
+  }
 });
 
 ipcMain.handle('print:get-job', (e) => {

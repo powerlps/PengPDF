@@ -3,7 +3,7 @@ import * as ops from './pdfops.mjs';
 import { ctx, clamp } from './context.js';
 import { applyIcons, ICONS } from './icons.js';
 import { Pane } from './pane.js';
-import { openPrintDialog } from './print-dialog.js';
+import { openPrintDialog, currentPaper } from './print-dialog.js';
 import { openCropDialog } from './crop-dialog.js';
 
 // ---------- 상태 줄 ----------
@@ -579,9 +579,25 @@ if (new URLSearchParams(location.search).has('selftest')) {
     {
       const dlgEl = document.getElementById('print-dlg');
       const q = (s) => dlgEl.querySelector(s);
+      localStorage.removeItem('print.remember');
       const pending = openPrintDialog(L);
       await wait(300);
       check('인쇄 창 열림', dlgEl.hidden, false);
+      // 용지: 기본은 프린터에 설정된 용지 (Acrobat 처럼)
+      const paperReady = async () => { for (let k = 0; k < 200 && /확인 중/.test(q('#pd-paper-size').textContent); k++) await wait(50); };
+      await paperReady();
+      const printerName = q('#pd-printer').value;
+      const fromWin = printerName ? await window.api.printerPaper(printerName) : null;
+      console.log(`[점검] 인쇄 창 프린터: ${printerName} → ${JSON.stringify(fromWin)}`);
+      check('프린터 용지 읽기 (Windows 설정)', !printerName || (fromWin && fromWin.w > 50 && fromWin.h > 50), true);
+      const shownPaper = currentPaper();
+      check('인쇄 창 용지 = 프린터 설정 용지', [shownPaper.fromPrinter, Math.round(shownPaper.w), Math.round(shownPaper.h)],
+        [true, Math.round(fromWin ? fromWin.w : 210), Math.round(fromWin ? fromWin.h : 297)]);
+      // 아래 점검은 A4 기준: 페이지 설정에서 A4 를 직접 고른다
+      q('#pd-setup').click();
+      check('페이지 설정: 첫 항목은 프린터 설정 따르기', q('#pd-paper').options[0].value, 'printer');
+      q('#pd-paper').value = 'A4';
+      q('#pd-setup-ok').click();
       q('#pd-range-text').value = '2-4';
       q('#pd-range-text').dispatchEvent(new Event('input', { bubbles: true }));
       q('#pd-more').open = true;
@@ -594,7 +610,7 @@ if (new URLSearchParams(location.search).has('selftest')) {
       q('#pd-custom').dispatchEvent(new Event('input', { bubbles: true }));
       await wait(300);
       check('인쇄 창: 미리 보기 비율·용지·쪽 위치', [q('#pd-ratio').textContent, q('#pd-paper-size').textContent, q('#pd-pos').textContent],
-        ['79%', '297.00 x 210.00 mm', '1/2페이지']);
+        ['79%', 'A4  297.00 x 210.00 mm · 직접 고름', '1/2페이지']);
       q('#pd-range-text').value = '9';
       q('#pd-range-text').dispatchEvent(new Event('input', { bubbles: true }));
       check('인쇄 창: 틀린 쪽 지정 → 인쇄 버튼 꺼짐', [q('#pd-ok').disabled, q('#pd-error').textContent !== ''], [true, true]);
@@ -602,8 +618,22 @@ if (new URLSearchParams(location.search).has('selftest')) {
       q('#pd-range-text').dispatchEvent(new Event('input', { bubbles: true }));
       q('#pd-ok').click();
       const got = await pending;
-      check('인쇄 창: 고른 설정이 그대로 나옴', got && [got.pages, got.duplex, got.orientation, got.sizing, got.custom],
-        [[3, 1], 'shortEdge', 'landscape', 'custom', 79]);
+      check('인쇄 창: 고른 설정이 그대로 나옴', got && [got.pages, got.duplex, got.orientation, got.sizing, got.custom, got.paperSize],
+        [[3, 1], 'shortEdge', 'landscape', 'custom', 79, { w: 210, h: 297 }]);
+      // 다시 열면 직접 고른 A4 를 기억, 프린터 설정 따르기로 되돌리면 그 용지로 인쇄
+      {
+        const next = openPrintDialog(L);
+        await wait(300);
+        await paperReady();
+        check('직접 고른 용지 기억', currentPaper().label, 'A4');
+        q('#pd-setup').click();
+        q('#pd-paper').value = 'printer';
+        q('#pd-setup-ok').click();
+        q('#pd-ok').click();
+        const r = await next;
+        check('프린터 설정 따르기 → 인쇄 용지 = 프린터 용지', r && [Math.round(r.paperSize.w), Math.round(r.paperSize.h)],
+          [Math.round(fromWin ? fromWin.w : 210), Math.round(fromWin ? fromWin.h : 297)]);
+      }
       // 기본값과 최근 프린터 기억
       localStorage.removeItem('print.remember');
       const printerSel = q('#pd-printer');

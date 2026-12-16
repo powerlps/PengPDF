@@ -12,14 +12,18 @@ export const PAPERS = {
   Legal: { w: 215.9, h: 355.6, label: 'Legal (8.5 × 14 in)' },
 };
 
+// 용지: 'printer' = 프린터에 설정된 용지 따르기(Acrobat 처럼, 기본), 아니면 PAPERS 중 하나를 직접 고름
+export const FOLLOW_PRINTER = 'printer';
+
 // 기억하는 것: 프린터·용지·방향. 나머지는 매번 기본값(복사본 1, 컬러, 맞추기, 양면)으로 시작
 const STORE = 'print.remember';
 const OLD_STORES = ['printOptions.v2', 'printOptions'];
 const DEFAULTS = {
   printer: '', copies: 1, gray: false, sizing: 'fit', custom: 100,
-  duplex: true, edge: 'longEdge', orientation: 'auto', paper: 'A4',
+  duplex: true, edge: 'longEdge', orientation: 'auto', paperChoice: FOLLOW_PRINTER,
 };
-const REMEMBER = ['printer', 'paper', 'orientation'];
+// paperChoice: 예전의 'paper'(고르지 않아도 늘 A4 로 저장됨)는 이어받지 않는다
+const REMEMBER = ['printer', 'paperChoice', 'orientation'];
 const PREVIEW_BOX = { w: 326, h: 296 }; // 미리 보기 용지가 들어가는 칸(px)
 
 const dlg = document.getElementById('print-dlg');
@@ -45,7 +49,9 @@ dlg.querySelectorAll('label, summary').forEach((label) => {
 let pane = null;
 let pages = [];
 let previewAt = 0;
-let paperKey = 'A4';
+let paperKey = FOLLOW_PRINTER;
+const printerPapers = new Map(); // 프린터 이름 → { name, w, h } | null(읽지 못함) | Promise(읽는 중)
+let paperLoading = false;
 let renderToken = 0;
 const previewCache = new Map(); // `${쪽}:${폭px}` → canvas
 
@@ -78,6 +84,47 @@ function readOptions() {
     orientation: radio('pd-orient'),
     paper: paperKey,
   };
+}
+
+/** 이 프린터에 지금 설정된 용지를 Windows 에서 읽는다 (fresh: 다시 읽기) */
+async function loadPrinterPaper(name, { fresh = false } = {}) {
+  if (!name) return null;
+  if (fresh) printerPapers.delete(name);
+  if (!printerPapers.has(name)) {
+    printerPapers.set(name, window.api.printerPaper(name).catch(() => null).then((r) => {
+      printerPapers.set(name, r);
+      return r;
+    }));
+  }
+  return printerPapers.get(name);
+}
+
+/** 프린터 용지를 (다시) 읽는 동안 인쇄 버튼을 잠시 끈다 */
+async function refreshPrinterPaper(opts) {
+  const name = $('#pd-printer').value;
+  paperLoading = true;
+  update();
+  await loadPrinterPaper(name, opts);
+  if ($('#pd-printer').value !== name) return; // 그 사이 다른 프린터를 골랐다
+  paperLoading = false;
+  update();
+}
+
+/** 지금 쓸 용지: { w, h, label, fromPrinter } */
+export function currentPaper(o = readOptions()) {
+  if (o.paper !== FOLLOW_PRINTER) {
+    const p = PAPERS[o.paper] || PAPERS.A4;
+    return { w: p.w, h: p.h, label: o.paper, fromPrinter: false };
+  }
+  const got = printerPapers.get(o.printer);
+  if (got && !(got instanceof Promise)) {
+    // 표준 용지와 거의 같으면 표준 치수로 (1/100 인치 반올림 오차 없애기)
+    const std = Object.entries(PAPERS).find(([, v]) => Math.abs(v.w - got.w) < 1 && Math.abs(v.h - got.h) < 1);
+    return std
+      ? { w: std[1].w, h: std[1].h, label: std[0], fromPrinter: true }
+      : { w: got.w, h: got.h, label: got.name || '사용자 정의', fromPrinter: true };
+  }
+  return { ...PAPERS.A4, label: 'A4', fromPrinter: true, unknown: true }; // 읽지 못하면 A4
 }
 
 let printersLoaded = false;
@@ -128,7 +175,7 @@ function update() {
     pages = [];
     err.textContent = e.message;
   }
-  $('#pd-ok').disabled = !pages.length;
+  $('#pd-ok').disabled = !pages.length || paperLoading;
   previewAt = Math.min(previewAt, Math.max(0, pages.length - 1));
   const slider = $('#pd-slider');
   slider.max = String(Math.max(1, pages.length));
@@ -153,10 +200,13 @@ async function drawPreview(o) {
   sheet.style.visibility = 'visible';
   const i = pages[previewAt];
   const [wPt, hPt] = pane.sizes[i];
-  const paper = PAPERS[o.paper] || PAPERS.A4;
+  const paper = currentPaper(o);
   const place = placement([wPt * MM_PER_PT, hPt * MM_PER_PT], paper, o);
   $('#pd-ratio').textContent = `${Math.round(place.scale * 100)}%`;
-  $('#pd-paper-size').textContent = `${place.paperW.toFixed(2)} x ${place.paperH.toFixed(2)} mm`;
+  const from = paperLoading ? ' · 프린터 용지 확인 중…'
+    : paper.unknown ? ' · 프린터 용지를 읽지 못해 A4'
+      : paper.fromPrinter ? ' · 프린터 설정' : ' · 직접 고름';
+  $('#pd-paper-size').textContent = `${paper.label}  ${place.paperW.toFixed(2)} x ${place.paperH.toFixed(2)} mm${from}`;
   const k = Math.min(PREVIEW_BOX.w / place.paperW, PREVIEW_BOX.h / place.paperH); // px/mm
   sheet.style.width = `${Math.round(place.paperW * k)}px`;
   sheet.style.height = `${Math.round(place.paperH * k)}px`;
@@ -198,7 +248,7 @@ export async function openPrintDialog(p) {
   $('#pd-duplex').checked = o.duplex;
   setRadio('pd-edge', o.edge);
   setRadio('pd-orient', o.orientation);
-  paperKey = PAPERS[o.paper] ? o.paper : 'A4';
+  paperKey = PAPERS[o.paperChoice] ? o.paperChoice : FOLLOW_PRINTER;
   $('#pd-subset').value = 'all';
   $('#pd-reverse').checked = false;
   $('#pd-more').open = false;
@@ -215,10 +265,16 @@ export async function openPrintDialog(p) {
 
   dlg.hidden = false;
   $('#pd-ok').focus();
+  // 프린터 설정 용지는 열 때마다 다시 읽는다 (그 사이 Windows 에서 바꿨을 수 있다)
+  refreshPrinterPaper({ fresh: true });
+  // [속성] 창을 닫고 돌아오면 바뀐 용지를 다시 읽는다
+  const onFocus = () => refreshPrinterPaper({ fresh: true });
+  window.addEventListener('focus', onFocus);
 
   return new Promise((resolve) => {
     const finish = (value) => {
       dlg.hidden = true;
+      window.removeEventListener('focus', onFocus);
       dlg.removeEventListener('input', onChange);
       dlg.removeEventListener('change', onChange);
       dlg.removeEventListener('keydown', onKey, true);
@@ -228,28 +284,39 @@ export async function openPrintDialog(p) {
     };
     const ok = () => {
       update();
-      if (!pages.length) return;
+      if (!pages.length || paperLoading) return;
       const v = readOptions();
-      remember(v);
-      finish({ ...v, duplex: v.duplex ? v.edge : 'simplex', pages: [...pages] });
+      remember({ ...v, paperChoice: v.paper });
+      const paper = currentPaper(v);
+      finish({ ...v, paperSize: { w: paper.w, h: paper.h }, duplex: v.duplex ? v.edge : 'simplex', pages: [...pages] });
     };
     const onChange = (e) => {
       if (e.target.id === 'pd-range-text') setRadio('pd-range', 'custom');
       if (e.target.id === 'pd-slider') previewAt = Number(e.target.value) - 1;
       if (e.target.id === 'pd-custom') setRadio('pd-sizing', 'custom');
       // 프린터는 고르는 즉시 기억 (취소해도 다음에 이 프린터로)
-      if (e.target.id === 'pd-printer' && e.type === 'change') remember({ printer: e.target.value });
+      if (e.target.id === 'pd-printer' && e.type === 'change') {
+        remember({ printer: e.target.value });
+        refreshPrinterPaper();
+      }
       update();
+    };
+    // [속성] 창을 닫으면 바뀐 용지를 다시 읽는다
+    const openProps = async () => {
+      if (await window.api.printerProps($('#pd-printer').value)) refreshPrinterPaper({ fresh: true });
     };
     const openSetup = () => {
       const sel2 = $('#pd-paper');
-      sel2.innerHTML = Object.entries(PAPERS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
+      const fromPrinter = currentPaper({ ...readOptions(), paper: FOLLOW_PRINTER });
+      const now = fromPrinter.unknown ? '확인 못 함' : fromPrinter.label;
+      sel2.innerHTML = `<option value="${FOLLOW_PRINTER}">프린터 설정 따르기 (지금: ${now})</option>`
+        + Object.entries(PAPERS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
       sel2.value = paperKey;
       $('#pd-setup-panel').hidden = false;
       sel2.focus();
     };
     const closeSetup = (apply) => {
-      if (apply) { paperKey = $('#pd-paper').value; remember({ paper: paperKey }); }
+      if (apply) { paperKey = $('#pd-paper').value; remember({ paperChoice: paperKey }); }
       $('#pd-setup-panel').hidden = true;
       update();
     };
@@ -262,7 +329,7 @@ export async function openPrintDialog(p) {
       else if (id === 'pd-setup') openSetup();
       else if (id === 'pd-setup-ok') closeSetup(true);
       else if (id === 'pd-setup-cancel') closeSetup(false);
-      else if (id === 'pd-props') window.api.printerProps($('#pd-printer').value);
+      else if (id === 'pd-props') openProps();
     };
     // Alt+밑줄 글자 (Acrobat 과 같은 글자)
     const ALT = {
@@ -277,7 +344,7 @@ export async function openPrintDialog(p) {
       l: () => { if ($('#pd-duplex').checked) setRadio('pd-edge', 'longEdge'); },
       r: () => setRadio('pd-orient', 'auto'),
       s: () => openSetup(),
-      p: () => { if ($('#pd-printer').value) window.api.printerProps($('#pd-printer').value); },
+      p: () => { if ($('#pd-printer').value) openProps(); },
     };
     const onKey = (e) => {
       const setupOpen = !$('#pd-setup-panel').hidden;

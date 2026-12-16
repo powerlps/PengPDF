@@ -629,7 +629,8 @@ export class Pane {
       const r = await window.api.print({
         bytes: await this.getBytes(),
         pages: o.pages,
-        paper: PAPERS[o.paper] || PAPERS.A4,
+        // 인쇄 창이 정한 용지(프린터 설정 또는 직접 고른 것), 점검에서는 용지 이름으로
+        paper: o.paperSize || PAPERS[o.paper] || PAPERS.A4,
         sizing: o.sizing,
         custom: o.custom,
         orientation: o.orientation,
