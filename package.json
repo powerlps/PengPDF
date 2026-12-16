@@ -20,5 +20,6 @@
   "devDependencies": {
     "electron": "^45.5.0"
   },
-  "author": "PengPDF"
+  "author": "PengPDF",
+  "license": "MIT"
 }
