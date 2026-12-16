@@ -740,6 +740,22 @@ if (new URLSearchParams(location.search).has('selftest')) {
       R.dirty = false;
     }
 
+    // 마지막 보기 설정: 왼쪽에서 한 페이지 + 쪽 맞춤을 고르면, 오른쪽에 새로 여는 문서도 그대로 시작
+    {
+      L.setViewMode('single');
+      L.chooseZoom('page');
+      R.dirty = false;
+      await R.openPath(fx('labeled-b.pdf'), { ask: false });
+      check('새로 연 문서: 마지막 보기 설정(한 페이지·쪽 맞춤)', [R.viewMode, R.zoomMode, R.root.classList.contains('fit-one-page')], ['single', 'page', true]);
+      L.setViewMode('continuous');
+      L.chooseZoom('custom', 1.5);
+      await R.openPath(fx('labeled-b.pdf'), { ask: false });
+      check('새로 연 문서: 마지막 보기 설정(연속·배율 150%)', [R.viewMode, R.zoomMode, Math.round(R.zoom * 100)], ['continuous', 'custom', 150]);
+      // 창 크기가 바뀌어 저절로 다시 맞출 때는 기억을 바꾸지 않는다
+      L.chooseZoom('width');
+      R.setZoom('page');
+      check('자동으로 다시 맞춤은 기억 안 바꿈', JSON.parse(localStorage.getItem('viewPrefs')).zoomMode, 'width');
+    }
     // 인쇄 결과를 오른쪽 창에 열어 화면으로 확인
     R.dirty = false;
     await R.openPath(p1.saved, { ask: false });

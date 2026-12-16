@@ -1,5 +1,5 @@
 // Electron 메인 프로세스: 창, 파일 입출력, 쪽 방향 판별(Tesseract OSD)
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 
@@ -69,12 +69,24 @@ if (!SELFTEST_OUT && !app.requestSingleInstanceLock()) {
 /**
  * 창 만들기. files: 열 PDF 경로, docs: 저장 안 된 새 문서 [{ name, bytes }], single: 1단 보기로 시작
  */
+/** 마지막 창 크기·위치: 지금 연결된 화면 안에 보일 때만 (모니터를 뺐을 수 있다) */
+function savedBounds() {
+  const b = settings.window;
+  if (SELFTEST_OUT || !b || !(b.width >= 800) || !(b.height >= 500)) return null;
+  const visible = screen.getAllDisplays().some(({ workArea: a }) => b.x < a.x + a.width - 100 && b.x + b.width > a.x + 100
+    && b.y >= a.y - 10 && b.y < a.y + a.height - 100);
+  return visible ? b : { width: b.width, height: b.height, maximized: b.maximized };
+}
+
 function createWindow({ files = [], docs = [], single = false } = {}) {
   const parent = BrowserWindow.getFocusedWindow();
+  // 첫 창은 지난번 크기·위치로, 추출 창 등은 지금 창보다 조금 비켜서
+  const last = parent ? null : savedBounds();
   const win = new BrowserWindow({
-    width: parent ? parent.getBounds().width : 1400,
-    height: parent ? parent.getBounds().height : 900,
+    width: parent ? parent.getBounds().width : (last ? last.width : 1400),
+    height: parent ? parent.getBounds().height : (last ? last.height : 900),
     ...(parent ? { x: parent.getBounds().x + 32, y: parent.getBounds().y + 32 } : {}),
+    ...(last && last.x !== undefined ? { x: last.x, y: last.y } : {}),
     minWidth: 800,
     minHeight: 500,
     title: APP_NAME,
@@ -89,6 +101,7 @@ function createWindow({ files = [], docs = [], single = false } = {}) {
       backgroundThrottling: !SELFTEST_OUT,
     },
   });
+  if (last && last.maximized) win.maximize();
   const id = win.webContents.id;
   const state = { win, dirty: false, pending: { files, docs, single } };
   windows.set(id, state);
@@ -116,6 +129,19 @@ function createWindow({ files = [], docs = [], single = false } = {}) {
     });
     if (r !== 0) e.preventDefault();
   });
+  // 닫을 때 창 크기·위치를 기억 (추출 창처럼 따로 띄운 창은 제외). 최대화했으면 그 전 크기도 함께
+  if (!single) {
+    win.on('close', () => {
+      if (SELFTEST_OUT || win.isMinimized()) return;
+      settings.window = { ...win.getNormalBounds(), maximized: win.isMaximized() };
+      // 마지막 창이면 곧 앱이 끝나므로 바로 쓴다
+      try {
+        const fsSync = require('node:fs');
+        fsSync.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+        fsSync.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
+      } catch { /* 설정 저장 실패는 무시 */ }
+    });
+  }
   win.on('closed', () => {
     windows.delete(id);
     if (win === firstWin) firstWin = null;

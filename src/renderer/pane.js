@@ -13,6 +13,24 @@ const ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const HISTORY_MAX = 30;
 const THUMB_BOX = { w: 118, h: 150 }; // 축소판 한 쪽이 들어가는 상자(px)
 
+// 마지막 보기 설정 (한 페이지/연속, 폭/쪽 맞춤/배율): 새로 여는 문서는 어느 창이든 이대로 시작한다
+const VIEW_KEY = 'viewPrefs';
+function viewPrefs(side) {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(VIEW_KEY) || 'null'); } catch { v = null; }
+  v = v || {};
+  // 예전에는 창마다 보기 방식만 따로 기억했다
+  const oldView = localStorage.getItem(`view-${side}`);
+  return {
+    viewMode: v.viewMode === 'single' || v.viewMode === 'continuous' ? v.viewMode : (oldView === 'single' ? 'single' : 'continuous'),
+    zoomMode: ['width', 'page', 'custom'].includes(v.zoomMode) ? v.zoomMode : 'width',
+    zoom: Number(v.zoom) > 0 ? Number(v.zoom) : 1,
+  };
+}
+function rememberView(p) {
+  localStorage.setItem(VIEW_KEY, JSON.stringify({ viewMode: p.viewMode, zoomMode: p.zoomMode, zoom: p.zoom }));
+}
+
 const OSD_LONG_SIDE = 2400; // 방향 판별용 그림의 긴 변(px). 1600 이면 한글 시험지 스캔에서 틀림
 
 /** 캔버스를 시계 방향으로 deg(90 단위) 돌린 새 캔버스 */
@@ -65,9 +83,9 @@ export class Pane {
     this.anchor = null;
     this.current = 0;
     this.zoomMode = 'width'; // 'width' | 'page' | 'custom'
-    this.viewMode = localStorage.getItem(`view-${side}`) === 'single' ? 'single' : 'continuous'; // 한 페이지 | 연속 스크롤
-    this.applyModeClasses();
+    this.viewMode = 'continuous'; // 'single' 한 페이지 | 'continuous' 연속 스크롤
     this.zoom = 1;
+    this.applyViewPrefs();
     this.history = [];
     this.cropping = false; // 자르기 영역 고르는 중
     this.cropSel = null; // { page, x0, y0, x1, y1 } 보이는 쪽에 대한 0..1 비율
@@ -116,6 +134,15 @@ export class Pane {
     return this.zoom * PX_PER_PT;
   }
 
+  /** 마지막 보기 설정으로 (새 문서를 열 때) */
+  applyViewPrefs() {
+    const v = viewPrefs(this.side);
+    this.viewMode = v.viewMode;
+    this.zoomMode = v.zoomMode;
+    if (v.zoomMode === 'custom') this.zoom = clamp(v.zoom, ZOOM_STEPS[0], ZOOM_STEPS[ZOOM_STEPS.length - 1]);
+    this.applyModeClasses();
+  }
+
   /** 보기 방식에 따른 화면 꾸밈: 한 페이지 보기 + 쪽 맞춤이면 스크롤바 없음 */
   applyModeClasses() {
     const single = this.viewMode === 'single';
@@ -151,10 +178,17 @@ export class Pane {
     this.refresh();
   }
 
+  /** 사용자가 고른 배율: 적용하고 다음에 여는 문서도 이대로 */
+  chooseZoom(mode, value) {
+    if (!this.count) return;
+    this.setZoom(mode, value);
+    rememberView(this);
+  }
+
   zoomStep(dir) {
     const z = this.zoom;
     const next = dir > 0 ? ZOOM_STEPS.find((s) => s > z + 0.001) : [...ZOOM_STEPS].reverse().find((s) => s < z - 0.001);
-    if (next) this.setZoom('custom', next);
+    if (next) this.chooseZoom('custom', next);
   }
 
   // ---------- 문서 불러오기 / 표시 ----------
@@ -186,7 +220,7 @@ export class Pane {
     this.selected = new Set(select.filter((i) => i < sizes.length));
     this.anchor = select.length ? select[0] : null;
     this.current = keepView ? clamp(current, 0, Math.max(0, sizes.length - 1)) : 0;
-    if (!keepView && this.zoomMode === 'custom') this.zoomMode = 'width';
+    if (!keepView) this.applyViewPrefs();
     this.rebuild();
     if (keepView) {
       this.main.el.scrollTop = mainTop;
@@ -240,7 +274,7 @@ export class Pane {
     if (mode === this.viewMode) return;
     const keep = this.current;
     this.viewMode = mode;
-    localStorage.setItem(`view-${this.side}`, mode);
+    rememberView(this);
     this.applyModeClasses();
     this.paintCurrent();
     if (this.count && this.zoomMode !== 'custom') this.setZoom(this.zoomMode);
@@ -938,8 +972,8 @@ export class Pane {
       next: () => this.goTo(this.current + 1),
       zoomIn: () => this.zoomStep(1),
       zoomOut: () => this.zoomStep(-1),
-      fitWidth: () => this.setZoom('width'),
-      fitPage: () => this.setZoom('page'),
+      fitWidth: () => this.chooseZoom('width'),
+      fitPage: () => this.chooseZoom('page'),
       viewSingle: () => this.setViewMode('single'),
       viewContinuous: () => this.setViewMode('continuous'),
       close: () => this.closeDoc(),
@@ -971,8 +1005,8 @@ export class Pane {
 
     this.zoomSel.addEventListener('change', () => {
       const v = this.zoomSel.value;
-      if (v === 'width' || v === 'page') this.setZoom(v);
-      else if (v !== 'cur') this.setZoom('custom', Number(v));
+      if (v === 'width' || v === 'page') this.chooseZoom(v);
+      else if (v !== 'cur') this.chooseZoom('custom', Number(v));
     });
 
     // 본문
