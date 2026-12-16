@@ -590,7 +590,8 @@ async function runSelftest() {
     // 프린터 [속성] 창: PengPDF 창 앞에 뜨고(주인 = PengPDF 창), 열려 있는 동안 PengPDF 창은 잠김, 닫으면 풀림
     const PROPS_PRINTER = 'Microsoft Print to PDF';
     const hasPdfPrinter = (await win.webContents.getPrintersAsync()).some((p) => p.name === PROPS_PRINTER);
-    if (process.platform === 'win32' && hasPdfPrinter) {
+    // PDFV_NO_PROPS=1: 건너뜀 (다른 창이 많이 떠 있으면 맨 앞 창 판정이 흔들리고, 남은 창 때문에 점검이 안 끝남)
+    if (process.platform === 'win32' && hasPdfPrinter && !process.env.PDFV_NO_PROPS) {
       try {
         const { execFile } = require('node:child_process');
         const ps = (script, env = {}) => new Promise((resolve) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
@@ -637,7 +638,7 @@ if ($env:PENG_CLOSE -and $sb.ToString() -like '*${PROPS_PRINTER}*') { [void][Pen
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(out, 'selftest.png'), img.toPNG());
     // 추가 장면(메뉴·대화상자 등)이 있으면 한 장씩 더
-    for (const n of [2, 3, 4, 5, 6, 7, 8, 9]) {
+    for (const n of [2, 3, 4, 5, 6, 7, 8, 9, 10]) {
       const more = await win.webContents.executeJavaScript(`window.__scene${n} ? window.__scene${n}() : false`).catch(() => false);
       if (more) await fs.writeFile(path.join(out, `selftest-${n}.png`), (await win.webContents.capturePage()).toPNG());
     }

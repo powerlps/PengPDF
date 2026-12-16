@@ -6,6 +6,7 @@ import * as ops from '../src/renderer/pdfops.mjs';
 import { placement, filterPages } from '../src/renderer/layout.mjs';
 import * as present from '../src/renderer/present.mjs';
 import * as sk from '../src/renderer/shortcuts.mjs';
+import * as ink from '../src/renderer/ink.mjs';
 
 const fx = (n) => new Uint8Array(readFileSync(new URL(`./fixtures/${n}`, import.meta.url)));
 // labeled-a: 폭 400,410,...  labeled-b: 폭 405,415,...  → 폭으로 쪽 이름을 되찾는다
@@ -262,10 +263,51 @@ const tests = {
     assert.ok(sk.isDefault(d, 'open') && !sk.isDefault(r.bindings, 'present'));
   },
   async '단축키 기본값: 같은 화면 안에서 겹치는 키 없음'() {
-    for (const scope of ['main', 'present']) {
+    for (const scope of ['main', 'present', 'ink']) {
       const all = sk.ACTIONS.filter((a) => a.scope === scope).flatMap((a) => a.keys);
       assert.equal(new Set(all).size, all.length, scope);
     }
+  },
+  async '판서: 넣기·지우기·되돌리기·다시 하기, 지웠다 되살려도 겹침 순서 그대로'() {
+    const p = ink.newPageInk();
+    const a = ink.makeItem({ type: 'stroke', tool: 'pen', color: '#f00', w: 2, pts: [0, 0, 10, 0] });
+    const b = ink.makeItem({ type: 'line', tool: 'pen', color: '#f00', w: 2, a: [0, 20], b: [10, 20] });
+    const c = ink.makeItem({ type: 'text', color: '#000', size: 10, x: 50, y: 50, text: 'Hi', wd: 12, ht: 12.5 });
+    for (const it of [a, b, c]) ink.commit(p, { add: [it] });
+    assert.equal(ink.commit(p, { remove: [] }), false); // 빈 바꾸기는 기록 안 함
+    ink.commit(p, { remove: [a, c] });
+    assert.deepEqual(p.items, [b]);
+    ink.undo(p);
+    assert.deepEqual(p.items.map((x) => x.id), [a.id, b.id, c.id]);
+    ink.commit(p, { remove: [...p.items] }); // 모두 지우기
+    assert.equal(p.items.length, 0);
+    ink.undo(p);
+    assert.equal(p.items.length, 3);
+    ink.redo(p);
+    assert.equal(p.items.length, 0);
+    ink.undo(p); ink.undo(p); // 모두 지우기 → c 넣기 순서로 되돌림
+    assert.deepEqual(p.items, [a, b]);
+    ink.commit(p, { add: [c] });
+    assert.equal(ink.redo(p), false); // 새로 그리면 다시 하기 기록은 없어짐
+  },
+  async '판서: 지우개 닿음 판정·Shift 직선 맞춤·좌표 변환'() {
+    const s = { type: 'stroke', w: 2, pts: [0, 0, 100, 0] };
+    assert.ok(ink.hitItem(s, 50, 5, 4)); // 반지름 4 + 굵기 반 1 = 5
+    assert.ok(!ink.hitItem(s, 50, 6, 4));
+    assert.ok(ink.hitItem({ type: 'stroke', w: 2, pts: [10, 10] }, 12, 10, 1)); // 점 하나
+    const r = { type: 'rect', w: 1, a: [0, 0], b: [100, 50] };
+    assert.ok(ink.hitItem(r, 100, 25, 1) && !ink.hitItem(r, 50, 25, 1)); // 사각형은 테두리만
+    const e = { type: 'ellipse', w: 1, a: [0, 0], b: [100, 100] };
+    assert.ok(ink.hitItem(e, 50, 0, 1) && !ink.hitItem(e, 50, 50, 1));
+    assert.ok(ink.hitItem({ type: 'text', x: 10, y: 10, wd: 30, ht: 12 }, 25, 15, 0));
+    const near = (p, q) => Math.abs(p[0] - q[0]) < 1e-9 && Math.abs(p[1] - q[1]) < 1e-9;
+    assert.ok(near(ink.snapLine([0, 0], [100, 3]), [Math.hypot(100, 3), 0])); // 거의 수평 → 수평
+    const d = ink.snapLine([0, 0], [100, 98]);
+    assert.ok(Math.abs(d[0] - d[1]) < 1e-9); // 거의 45° → 45°
+    assert.deepEqual(ink.snapLine([0, 0], [100, 60]), [100, 60]); // 그 밖은 그대로
+    const view = { z: 2, ox: 10, oy: 20 };
+    assert.deepEqual(ink.toWorld(view, ...ink.toScreen(view, 7, 9)), [7, 9]);
+    assert.deepEqual(ink.textBox('ab\nc', 10, (font, t) => t.length * 5), { wd: 10, ht: 25 });
   },
 };
 

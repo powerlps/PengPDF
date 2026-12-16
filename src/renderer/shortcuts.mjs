@@ -1,7 +1,7 @@
 // 단축키: 기능 목록·기본 키, 키 이름 만들기, 사용자 설정 읽기/쓰기 (계산만, 화면 없음)
 //
 // 키 이름 형식: "Ctrl+Alt+Shift+키"  (예: "Ctrl+S", "Ctrl+Shift+S", "F5", "PageDown", "Space", "+")
-// scope: 'main' = 평소 화면, 'present' = 발표 화면
+// scope: 'main' = 평소 화면, 'present' = 발표 화면, 'ink' = 발표 화면에서 판서 중 (발표 화면 키보다 먼저)
 
 /** 바꿀 수 있는 기능. input: 글자 입력 칸에 있어도 동작 */
 export const ACTIONS = [
@@ -46,6 +46,20 @@ export const ACTIONS = [
   { id: 'pZoomOut', scope: 'present', group: '발표 화면', label: '축소', keys: ['-'] },
   { id: 'pFit', scope: 'present', group: '발표 화면', label: '화면에 맞춤', keys: ['0', 'R'] },
   { id: 'pEnd', scope: 'present', group: '발표 화면', label: '발표 끝', keys: ['Escape'] },
+  { id: 'pInk', scope: 'present', group: '발표 화면', label: '판서 켜기/끄기', keys: ['P'] },
+
+  { id: 'iPen', scope: 'ink', group: '판서 중', label: '펜', keys: ['1'] },
+  { id: 'iMarker', scope: 'ink', group: '판서 중', label: '형광펜', keys: ['2'] },
+  { id: 'iEraser', scope: 'ink', group: '판서 중', label: '지우개', keys: ['3', 'E'] },
+  { id: 'iHand', scope: 'ink', group: '판서 중', label: '손 (넘기기·이동)', keys: ['4', 'H'] },
+  { id: 'iText', scope: 'ink', group: '판서 중', label: '글자', keys: ['5', 'T'] },
+  { id: 'iSmaller', scope: 'ink', group: '판서 중', label: '가늘게', keys: ['['] },
+  { id: 'iBigger', scope: 'ink', group: '판서 중', label: '굵게', keys: [']'] },
+  { id: 'iUndo', scope: 'ink', group: '판서 중', label: '되돌리기', keys: ['Ctrl+Z'] },
+  { id: 'iRedo', scope: 'ink', group: '판서 중', label: '다시 하기', keys: ['Ctrl+Y', 'Ctrl+Shift+Z'] },
+  { id: 'iClear', scope: 'ink', group: '판서 중', label: '이 쪽 판서 모두 지우기', keys: ['Delete'] },
+  { id: 'iLock', scope: 'ink', group: '판서 중', label: '화면 고정 (확대·이동 막기)', keys: ['L'] },
+  { id: 'iOff', scope: 'ink', group: '판서 중', label: '판서 끄기', keys: ['Escape'] },
 ];
 
 /** 바꿀 수 없는 키·마우스 (설정 창에 안내만) */
@@ -54,6 +68,8 @@ export const FIXED = [
   ['자르기 중', 'Enter 자르기 설정 · Esc 취소'],
   ['본문', 'Ctrl+휠 확대/축소 · 끌어서 글자 고르기'],
   ['발표 화면', '휠 확대/축소 · Ctrl+휠 미세 조절 · 끌어서 이동 · 클릭 다음 · 오른쪽 클릭 이전'],
+  ['판서 중', 'Shift 누른 채 끌기 직선(수평·수직·45° 맞춤) · C 누른 채 끌기 원 · R 누른 채 끌기 사각형'],
+  ['판서 글자', 'Enter 넣기 · Shift+Enter 줄 바꿈 · Esc 취소'],
 ];
 
 const BY_ID = new Map(ACTIONS.map((a) => [a.id, a]));
@@ -119,7 +135,7 @@ export function loadBindings(stored) {
     b[id] = [...new Set(keys.filter((k) => typeof k === 'string' && isAssignable(k)))];
   }
   // 같은 화면에서 한 키가 두 기능에 걸려 있으면 앞의 것만 남긴다
-  for (const scope of ['main', 'present']) {
+  for (const scope of ['main', 'present', 'ink']) {
     const seen = new Set();
     for (const a of ACTIONS.filter((x) => x.scope === scope)) {
       b[a.id] = b[a.id].filter((k) => (seen.has(k) ? false : (seen.add(k), true)));
@@ -171,7 +187,7 @@ export function removeKey(b, id, combo) {
 
 /** 빨리 찾기용: scope → (키 → 기능 id) */
 export function buildKeymap(b) {
-  const map = { main: new Map(), present: new Map() };
+  const map = { main: new Map(), present: new Map(), ink: new Map() };
   for (const a of ACTIONS) for (const k of b[a.id] || []) if (!map[a.scope].has(k)) map[a.scope].set(k, a.id);
   return map;
 }

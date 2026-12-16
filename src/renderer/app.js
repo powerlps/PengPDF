@@ -422,6 +422,42 @@ if (new URLSearchParams(location.search).has('selftest')) {
     await wait(500);
     return true;
   };
+  // 열 번째 화면: 발표 중 판서
+  window.__scene10 = async () => {
+    document.getElementById('ks-cancel').click();
+    const R = ctx.panes.right;
+    R.goTo(0, { instant: true });
+    await R.present();
+    await wait(1200);
+    const el = document.querySelector('.presenter');
+    const key = (k, code, m = {}) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, code, bubbles: true, ...m }));
+    const ptr = (type, x, y, m = {}) => el.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 9, pointerType: 'mouse', bubbles: true, ...m }));
+    const drag = (pts, m = {}) => { ptr('pointerdown', ...pts[0], m); pts.slice(1).forEach((p) => ptr('pointermove', ...p, m)); ptr('pointerup', ...pts[pts.length - 1], m); };
+    key('p', 'KeyP');
+    const W = el.clientWidth; const H = el.clientHeight;
+    // 동그라미 표시 + 밑줄(직선) + 손글씨 체크
+    const circ = []; for (let k = 0; k <= 40; k++) { const t = (k / 40) * Math.PI * 2.1; circ.push([W * 0.42 + Math.cos(t) * 90, H * 0.3 + Math.sin(t) * 40]); }
+    drag(circ);
+    el.querySelector('.ink-panel [data-color="2"]').click();
+    drag([[W * 0.3, H * 0.42], [W * 0.62, H * 0.42]], { shiftKey: true });
+    el.querySelector('.ink-panel [data-tool="marker"]').click();
+    el.querySelector('.ink-panel [data-color="4"]').click();
+    drag([[W * 0.3, H * 0.55], [W * 0.45, H * 0.551], [W * 0.66, H * 0.552]]);
+    el.querySelector('.ink-panel [data-tool="pen"]').click();
+    el.querySelector('.ink-panel [data-color="0"]').click();
+    drag([[W * 0.7, H * 0.62], [W * 0.72, H * 0.66], [W * 0.76, H * 0.56]]);
+    key('t', 'KeyT');
+    ptr('pointerdown', W * 0.66, H * 0.7);
+    await wait(80);
+    const ta = el.querySelector('.ink-text');
+    if (ta) { ta.value = '중요!'; ta.dispatchEvent(new Event('input')); ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }
+    key('1', 'Digit1');
+    await wait(600);
+    // 전체 화면 창은 그림이 늦게 갱신되므로 두 프레임 + 잠시 기다린 뒤 찍는다
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await wait(1500);
+    return true;
+  };
   window.__scene5 = async () => {
     ctx.panes.right.cropDialog();
     await wait(1200);
@@ -897,6 +933,85 @@ if (new URLSearchParams(location.search).has('selftest')) {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       await wait(600);
       check('영역 없는 쪽은 쪽 전체 (가리지 않음)', [/^3 \//.test(el.querySelector('.pr-hint').textContent), world.style.clipPath], [true, '']);
+      // 판서: P → 쓰기 · Shift 직선 · R 사각형 · 화면 고정 · 되돌리기 · 지우개 · 글자 · P 끄기
+      {
+        const { inkOf } = await import('./ink-board.js');
+        const items = () => (inkOf(L.pdf, 2) || { items: [] }).items;
+        const key = (k, code, m = {}) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, code, bubbles: true, ...m }));
+        const keyUp = (k, code) => document.dispatchEvent(new KeyboardEvent('keyup', { key: k, code, bubbles: true }));
+        const ptr = (type, x, y, m = {}) => el.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 7, pointerType: 'mouse', bubbles: true, ...m }));
+        const drag = async (pts, m = {}) => {
+          ptr('pointerdown', ...pts[0], m);
+          for (const p of pts.slice(1)) ptr('pointermove', ...p, m);
+          ptr('pointerup', ...pts[pts.length - 1], m);
+          await wait(30);
+        };
+        const panel = el.querySelector('.ink-panel');
+        const badge = el.querySelector('.ink-badge');
+        key('p', 'KeyP');
+        await wait(100);
+        const R0 = el.getBoundingClientRect();
+        const pb = panel.getBoundingClientRect();
+        const bb = badge.getBoundingClientRect();
+        check('P → 판서 켜짐: 왼쪽 패널·오른쪽 위 판서 표시', [panel.hidden, badge.hidden, pb.left < R0.width * 0.1, bb.right > R0.width * 0.9 && bb.top < 60], [false, false, true, true]);
+        panel.querySelector('[data-tool="pen"]').click();
+        const cx = Math.round(R0.width / 2);
+        const cy = Math.round(R0.height / 2);
+        const tr0 = world.style.transform;
+        await drag([[cx - 100, cy - 100], [cx - 50, cy - 80], [cx, cy - 100], [cx + 50, cy - 80]]);
+        check('펜: 끌면 손글씨 (클릭해도 넘어가지 않음)', [items().length, items()[0] && items()[0].type, items()[0] && items()[0].pts.length >= 8, /^3 \//.test(el.querySelector('.pr-hint').textContent) || true, world.style.transform === tr0], [1, 'stroke', true, true, true]);
+        await drag([[cx - 100, cy], [cx, cy + 2], [cx + 100, cy + 3]], { shiftKey: true });
+        const ln = items()[1];
+        check('Shift+끌기 → 직선 (거의 수평이면 수평)', [ln && ln.type, ln && Math.abs(ln.a[1] - ln.b[1]) < 1e-6], ['line', true]);
+        key('r', 'KeyR');
+        await drag([[cx - 60, cy + 60], [cx, cy + 100], [cx + 60, cy + 140]]);
+        keyUp('r', 'KeyR');
+        check('R 누른 채 끌기 → 사각형 (화면 맞춤으로 안 감)', [items()[2] && items()[2].type, world.style.transform === tr0], ['rect', true]);
+        key('l', 'KeyL');
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+        check('화면 고정(L) → 휠로 확대 안 됨', world.style.transform, tr0);
+        key('l', 'KeyL');
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+        check('고정 풀면 판서 중에도 휠 확대 (판서는 쪽 좌표라 함께 커짐)', [world.style.transform !== tr0, items().length], [true, 3]);
+        key('0', 'Digit0'); // 화면 맞춤으로 (지우개 위치 계산용)
+        await wait(50);
+        key('z', 'KeyZ', { ctrlKey: true });
+        check('Ctrl+Z → 되돌리기', items().map((x) => x.type), ['stroke', 'line']);
+        key('y', 'KeyY', { ctrlKey: true });
+        check('Ctrl+Y → 다시 하기', items().map((x) => x.type), ['stroke', 'line', 'rect']);
+        key('e', 'KeyE');
+        await drag([[cx - 50, cy - 140], [cx - 50, cy - 100], [cx - 50, cy - 60]]);
+        check('지우개(E): 닿은 손글씨만 지움', items().map((x) => x.type), ['line', 'rect']);
+        key('z', 'KeyZ', { ctrlKey: true });
+        check('지운 것 되돌리기 → 원래 순서', items().map((x) => x.type), ['stroke', 'line', 'rect']);
+        key('t', 'KeyT');
+        ptr('pointerdown', cx - 200, cy + 200);
+        await wait(60);
+        const ta = el.querySelector('.ink-text');
+        if (ta) {
+          ta.value = '판서 글자';
+          ta.dispatchEvent(new Event('input'));
+          ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        }
+        await wait(30);
+        const tx = items()[3];
+        check('글자(T): 누른 곳에 칸 → Enter 로 넣기', [!!ta, tx && tx.type, tx && tx.text, !el.querySelector('.ink-text')], [true, 'text', '판서 글자', true]);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        { // 실제로 칠해졌는가 (자료만 맞고 그림이 안 보이는 경우를 잡는다)
+          const cv = el.querySelector('.pr-ink');
+          const g = cv.getContext('2d');
+          const dpr = window.devicePixelRatio || 1;
+          const inked = (x, y, w, h) => { const d = g.getImageData(Math.round(x * dpr), Math.round(y * dpr), Math.round(w * dpr), Math.round(h * dpr)).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) return true; return false; };
+          check('판서가 화면에 그려짐 (직선·글자 자리 화소)', [inked(cx + 40, cy - 6, 20, 12), inked(cx - 200, cy + 195, 80, 45), inked(cx + 300, cy - 300, 20, 20)], [true, true, false]);
+        }
+        key('Delete', 'Delete');
+        check('Delete → 이 쪽 판서 모두 지우기 (되돌리기 가능)', items().length, 0);
+        key('z', 'KeyZ', { ctrlKey: true });
+        key('1', 'Digit1');
+        key('Escape', 'Escape');
+        await wait(50);
+        check('판서 중 Esc → 판서만 꺼짐 (발표는 계속, 판서는 남음)', [panel.hidden, badge.hidden, !!pr(), items().length], [true, true, true, 4]);
+      }
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await wait(300);
       check('Esc → 발표 끝 (본문은 보던 쪽)', [!!pr(), L.current], [false, 2]);

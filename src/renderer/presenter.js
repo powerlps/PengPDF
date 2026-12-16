@@ -1,10 +1,12 @@
 // 발표(프레젠테이션) 화면: 전체 화면에 한 단계(영역 또는 쪽 전체)씩.
 // 휠 = 확대·축소, Ctrl+휠 = 미세 조절, 끌기 = 이동, 클릭·→·PgDn·Space = 다음, 오른쪽 클릭·←·PgUp = 이전, Esc = 끝.
+// P = 판서 (ink-board.js): 판서 중에는 마우스로 쓰고, 넘기기는 키보드·패널의 < > 로.
 //
 // 그리기: 쪽 전체를 한 번 그려 둔 그림(base)을 CSS 변환으로 바로 따라 움직이고, 움직임이 멈추면
 // 화면에 보이는 부분만 화면 해상도로 다시 그린 그림(detail)을 얹는다 → 확대해도 또렷하고 반응이 빠르다.
 import { buildSteps, startStep, fitView, zoomAt, wheelFactor, normalizeOptions, toViewportRect } from './present.mjs';
 import { shortcuts } from './shortcuts-dialog.js';
+import { InkBoard } from './ink-board.js';
 
 const BASE_MAX_PIXELS = 12e6; // 쪽 전체 그림의 최대 화소 수
 const DETAIL_DELAY = 120; // 움직임이 멈추고 이만큼 뒤에 또렷하게 다시 그림(ms)
@@ -19,8 +21,7 @@ export function isPresenting() { return !!current; }
 /** 발표 시작. data: { regions, options } (쪽마다 PDF 좌표 영역) */
 export async function startPresentation(pane, data) {
   if (current || !pane.pdf || !pane.count) return null;
-  current = new Presenter(pane, data);
-  await current.open();
+  current = new Presenter(pane, data);  await current.open();
   return current;
 }
 
@@ -57,6 +58,9 @@ class Presenter {
     this.base = el.querySelector('.pr-base');
     this.detail = el.querySelector('.pr-detail');
     this.hintEl = el.querySelector('.pr-hint');
+    this.ink = new InkBoard(this);
+    this.ink.mount(el);
+    el.append(this.hintEl); // 안내는 판서 위에
     this.bind();
     el.focus();
     window.api.setFullScreen(true);
@@ -73,6 +77,7 @@ class Presenter {
     clearTimeout(this.cursorTimer);
     clearTimeout(this.resizeTimer);
     if (this.detailTask) this.detailTask.cancel();
+    this.ink.destroy();
     this.unbind();
     this.el.remove();
     window.api.setFullScreen(false);
@@ -160,6 +165,7 @@ class Presenter {
     if (this.detailTask) { this.detailTask.cancel(); this.detailTask = null; }
     clearTimeout(this.detailTimer);
     this.detailTimer = setTimeout(() => this.drawDetail(), DETAIL_DELAY);
+    if (this.ink) this.ink.onView();
   }
 
   /** 화면에 보이는 부분만 화면 해상도로 */
@@ -232,8 +238,13 @@ class Presenter {
   bind() {
     const el = this.el;
     this.onKey = (e) => {
+      if (e.target.closest && e.target.closest('.ink-text')) return; // 판서 글자 입력 중: 글자 칸이 받는다
+      // 발표 중에는 앱의 다른 단축키가 움직이지 않게 모두 여기서 받는다
+      e.stopImmediatePropagation();
+      if (this.ink.on && this.ink.key(e)) return; // 판서 중이면 판서 키가 먼저
       // 키는 단축키 설정을 따른다
       const act = {
+        pInk: () => { this.ink.setOn(!this.ink.on); this.hint(this.ink.on ? '판서 켜짐 — 마우스로 쓰세요' : '판서 끔'); },
         pEnd: () => this.close(),
         pNext: () => this.go(1),
         pPrev: () => this.go(-1),
@@ -243,20 +254,25 @@ class Presenter {
         pZoomOut: () => this.zoom(1 / 1.2),
         pFit: () => this.refit(),
       }[shortcuts.actionFor(e, 'present')];
-      // 발표 중에는 앱의 다른 단축키가 움직이지 않게 모두 여기서 받는다
-      e.stopImmediatePropagation();
       if (!act) return;
       e.preventDefault();
       act();
     };
     document.addEventListener('keydown', this.onKey, true);
+    this.onKeyUp = (e) => this.ink.keyUp(e);
+    document.addEventListener('keyup', this.onKeyUp, true);
+    this.onBlur = () => this.ink.held.clear();
+    window.addEventListener('blur', this.onBlur);
 
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
+      if (this.ink.on && this.ink.locked) return; // 화면 고정
       this.zoom(wheelFactor(e.deltaY, e.ctrlKey), e.clientX, e.clientY);
     }, { passive: false });
 
     el.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.ink-panel, .ink-badge, .ink-text')) return; // 판서 패널·글자 칸
+      if (this.ink.wants(e)) { if (e.button === 0) this.ink.pointerDown(e); return; }
       if (e.button !== 0 || !this.view) return;
       const start = { x: e.clientX, y: e.clientY, v: this.view };
       let dragging = false;
@@ -266,6 +282,7 @@ class Presenter {
         const dy = ev.clientY - start.y;
         if (!dragging && Math.hypot(dx, dy) < CLICK_SLOP) return;
         dragging = true;
+        if (this.ink.on && this.ink.locked) return; // 화면 고정: 끌어도 움직이지 않음
         el.classList.add('panning');
         this.setView({ z: start.v.z, ox: start.v.ox + dx, oy: start.v.oy + dy });
       };
@@ -278,13 +295,18 @@ class Presenter {
       el.addEventListener('pointermove', move);
       el.addEventListener('pointerup', up);
     });
-    el.addEventListener('contextmenu', (e) => { e.preventDefault(); this.go(-1); });
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (this.ink.wants(e) || e.target.closest('.ink-panel, .ink-badge, .ink-text')) return; // 판서 중 오른쪽 클릭은 넘기지 않음
+      this.go(-1);
+    });
 
     // 마우스를 가만히 두면 화살표를 숨긴다
-    el.addEventListener('pointermove', () => {
+    el.addEventListener('pointermove', (e) => {
       el.classList.remove('idle');
       clearTimeout(this.cursorTimer);
-      this.cursorTimer = setTimeout(() => el.classList.add('idle'), 2000);
+      this.cursorTimer = setTimeout(() => { if (!this.ink.on) el.classList.add('idle'); }, 2000);
+      this.ink.hover(e);
     });
 
     // 전체 화면으로 바뀌면 크기가 달라지므로, 크기 바뀜이 멈춘 뒤 지금 단계를 처음부터 다시 그린다
@@ -301,6 +323,8 @@ class Presenter {
 
   unbind() {
     document.removeEventListener('keydown', this.onKey, true);
+    document.removeEventListener('keyup', this.onKeyUp, true);
+    window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
   }
 }

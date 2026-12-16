@@ -423,3 +423,47 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
 .ks-row.fixed .ks-fixed { flex: 1; color: #555; }
 .ks-note { min-height: 18px; padding: 5px 14px 0; color: #333; }
 .ks-note.warn { color: #b05a00; }
+
+/* ---------- 발표 화면: 판서 ---------- */
+.presenter > .pr-ink { position: absolute; left: 0; top: 0; pointer-events: none; }
+.presenter.inking[data-ink-tool="pen"], .presenter.inking[data-ink-tool="marker"] { cursor: crosshair; }
+.presenter.inking[data-ink-tool="eraser"] { cursor: none; }
+.presenter.inking[data-ink-tool="text"] { cursor: text; }
+.presenter .pr-hint { z-index: 3; }
+.ink-panel {
+  position: absolute; left: 14px; top: 50%; transform: translateY(-50%); z-index: 2;
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 7px;
+  background: #1c1c1e; border: 1px solid #3a3a3c; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.45);
+  color: #e5e5ea; cursor: default; font: 12px "Malgun Gothic", sans-serif;
+}
+.ink-panel[hidden], .ink-badge[hidden] { display: none; }
+.ink-head { display: flex; justify-content: center; }
+.ink-title { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; background: #3a3a3c; border-radius: 8px; color: #fff; }
+.ink-body { display: flex; gap: 6px; }
+.ink-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.ink-panel hr { width: 70%; margin: 3px 0; border: 0; border-top: 1px solid #3a3a3c; }
+.ink-panel button {
+  width: 40px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; border-radius: 9px; color: #e5e5ea; cursor: pointer;
+}
+.ink-panel button:hover:not(:disabled) { background: #2c2c2e; }
+.ink-panel button:disabled { color: #5a5a5e; cursor: default; }
+.ink-panel button[data-tool].on { background: #0a84ff; color: #fff; }
+.ink-panel button[data-act="lock"].on { color: #ffd43b; }
+.ink-color i { width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); box-sizing: border-box; }
+.ink-color.on i { box-shadow: 0 0 0 2px #1c1c1e, 0 0 0 4px #0a84ff; border-color: transparent; }
+.ink-size i { display: block; border-radius: 50%; }
+.ink-size.on { background: #123a66 !important; }
+.ink-foot { display: flex; flex-direction: column; align-items: center; gap: 4px; border-top: 1px solid #3a3a3c; padding-top: 5px; }
+.ink-nav { display: flex; gap: 6px; }
+.ink-panel.folded .ink-body { display: none; }
+.ink-badge {
+  position: absolute; right: 16px; top: 14px; z-index: 2; display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px 6px 9px; background: rgba(10,132,255,.92); color: #fff; border: 0; border-radius: 18px;
+  font: bold 13px "Malgun Gothic", sans-serif; box-shadow: 0 3px 12px rgba(0,0,0,.35); cursor: pointer;
+}
+.ink-badge:hover { background: #0a84ff; }
+.ink-text {
+  position: absolute; z-index: 2; margin: 0; padding: 0 2px; min-width: 40px; overflow: hidden; resize: none; white-space: pre;
+  background: rgba(255,255,255,.08); border: 1.5px dashed #0a84ff; border-radius: 3px; outline: none; caret-color: currentColor;
+}
