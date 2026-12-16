@@ -185,9 +185,14 @@ document.addEventListener('keydown', (e) => {
   else if (e.ctrlKey && key === 's') { e.preventDefault(); if (e.shiftKey) p.saveAs(); else p.save(); }
   else if (e.ctrlKey && key === 'z') { e.preventDefault(); p.undo(); }
   else if (typing) { /* 입력 중에는 아래 단축키를 쓰지 않음 */ }
+  else if (e.ctrlKey && key === 'c') {
+    // 본문에서 끌어 고른 글자 복사 (어느 창이든 고른 글자가 있는 쪽)
+    const from = Object.values(ctx.panes).find((x) => x.selectedText());
+    if (from) { e.preventDefault(); from.copyText(); }
+  }
   else if (e.ctrlKey && key === 'a') { e.preventDefault(); p.setSelection([...Array(p.count).keys()]); }
   else if (key === 'delete' && p.targets.length) { e.preventDefault(); p.remove(); }
-  else if (key === 'escape') { hideMenu(); p.setSelection([]); }
+  else if (key === 'escape') { hideMenu(); p.setSelection([]); document.getSelection().removeAllRanges(); }
   else if (key === 'pagedown' || key === 'arrowright') { e.preventDefault(); p.goTo(p.current + 1); }
   else if (key === 'pageup' || key === 'arrowleft') { e.preventDefault(); p.goTo(p.current - 1, { atEnd: false }); }
   else if (key === 'home' && e.ctrlKey) { e.preventDefault(); p.goTo(0); }
@@ -388,6 +393,30 @@ if (new URLSearchParams(location.search).has('selftest')) {
     await R.openPath(fx('labeled-b.pdf'));
     await L.openPath(fx('labeled-a.pdf'));
     check('축소판·본문 쪽 수', [L.thumbs.items.length, L.main.items.length], [5, 5]);
+
+    // 글자 고르기: 본문 첫 쪽에 투명 글자 층이 생기고, 끌어 고르면 그 글자가 나온다
+    {
+      const sheet = L.main.items[0].querySelector('.sheet');
+      for (let k = 0; k < 100 && !sheet.querySelector('.textLayer'); k++) await wait(50);
+      const tl = sheet.querySelector('.textLayer');
+      const span = tl && [...tl.querySelectorAll('span')].find((s) => s.textContent.trim());
+      check('글자 층: 본문 첫 쪽 글자 "A1"', span && span.textContent.trim(), 'A1');
+      const box = (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+      check('글자 층 크기 = 쪽 크기', tl && box(tl), box(sheet));
+      if (span) {
+        const rg = document.createRange();
+        rg.selectNodeContents(span);
+        document.getSelection().removeAllRanges();
+        document.getSelection().addRange(rg);
+      }
+      check('고른 글자 읽기 (복사할 내용)', [L.selectedText().trim(), R.selectedText()], ['A1', '']);
+      // 배율을 바꿔도 글자 층이 쪽에 맞게 따라간다
+      L.setZoom('custom', 2);
+      const tl2 = sheet.querySelector('.textLayer');
+      check('확대 뒤 글자 층 크기 = 쪽 크기 (고른 글자 유지)', [tl2 && box(tl2), L.selectedText().trim()], [box(sheet), 'A1']);
+      L.setZoom('width');
+      document.getSelection().removeAllRanges();
+    }
     L.setSelection([1, 3]);
     await L.send();
     check('보내기 → 받는 쪽 현재 쪽(1쪽) 다음에 복사', names(R), ['B1', 'A2', 'A4', 'B2', 'B3']);
@@ -676,6 +705,14 @@ if (new URLSearchParams(location.search).has('selftest')) {
     await wait(1500);
     // 본문이 가로로 넘치지 않는지 (폭·쪽 맞춤)
     for (const p of [L, R]) check(`${p.side} 본문 가로 넘침 없음`, p.main.el.scrollWidth <= p.main.el.clientWidth, true);
+    // 돌린 쪽에서도 글자 층이 쪽 위에 꼭 겹침
+    {
+      const turned = [L, R].flatMap((p) => p.main.items).map((el) => el.querySelector('.textLayer'))
+        .find((tl) => tl && tl.dataset.mainRotation !== '0' && tl.getBoundingClientRect().width > 0);
+      const rect = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); };
+      check('돌린 쪽의 글자 층 = 쪽 위치·크기', turned && rect(turned), turned && rect(turned.parentElement));
+      check('돌린 쪽이 있음', !!turned, true);
+    }
     return { ok: checks.every((c) => c.ok), checks, osd: L.lastOsd, status: statusEl.textContent };
   };
 }

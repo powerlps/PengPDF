@@ -1,4 +1,6 @@
 // 쪽 목록 하나(축소판 또는 본문): 쪽 상자 배치, 보이는 쪽만 그리기, 끌어다 놓을 자리 계산
+import { pdfjs } from './pdfjs.js';
+
 export class Strip {
   /** kind: 'thumb' | 'main' */
   constructor(pane, el, kind) {
@@ -61,6 +63,9 @@ export class Strip {
       const sheet = el.querySelector('.sheet');
       sheet.style.width = `${Math.round(w * k)}px`;
       sheet.style.height = `${Math.round(h * k)}px`;
+      // 글자 층은 비율로 놓여 있으므로 배율만 바꾸면 그대로 맞는다 (고르던 글자도 유지)
+      const tl = sheet.querySelector(':scope > .textLayer');
+      if (tl) tl.style.setProperty('--total-scale-factor', k);
     });
     this.gen++;
     this.near.forEach((i) => this.request(i));
@@ -107,6 +112,39 @@ export class Strip {
     const sheet = el.querySelector('.sheet');
     const old = sheet.querySelector(':scope > canvas');
     if (old) old.replaceWith(canvas); else sheet.prepend(canvas);
+    if (this.kind === 'main' && !sheet.querySelector(':scope > .textLayer')) await this.drawText(i, page, gen);
+  }
+
+  /** 글자 고르기용 투명 글자 층 (본문만, 쪽마다 한 번) */
+  async drawText(i, page, gen) {
+    const sheet = this.items[i].querySelector('.sheet');
+    const k = this.pane.scaleFor(this.kind, i);
+    const div = document.createElement('div');
+    div.className = 'textLayer';
+    div.style.setProperty('--total-scale-factor', k);
+    const viewport = page.getViewport({ scale: k });
+    const layer = new pdfjs.TextLayer({
+      textContentSource: page.streamTextContent({ includeMarkedContent: true, disableNormalization: true }),
+      container: div,
+      viewport,
+    });
+    // pdf.js 는 크기를 내림하지만 쪽 상자는 반올림(layout) → 같은 방식으로 맞춘다 (회전 전 크기)
+    const { pageWidth, pageHeight } = viewport.rawDims;
+    div.style.width = `round(var(--total-scale-factor) * ${pageWidth}px, 1px)`;
+    div.style.height = `round(var(--total-scale-factor) * ${pageHeight}px, 1px)`;
+    try {
+      await layer.render();
+    } catch {
+      return; // 취소되었거나 글자를 읽지 못함: 그림만 보인다
+    }
+    // 그 사이 문서가 바뀌었거나(쪽 상자가 새로 만들어짐) 다른 그리기가 먼저 얹었으면 버린다
+    if (!sheet.isConnected || sheet.querySelector(':scope > .textLayer')) return;
+    // 글자 없는 곳으로 끌어도 고른 범위가 튀지 않게 (pdf.js 뷰어와 같은 방법)
+    const end = document.createElement('div');
+    end.className = 'endOfContent';
+    div.append(end);
+    div.style.setProperty('--total-scale-factor', this.pane.scaleFor(this.kind, i));
+    sheet.querySelector(':scope > canvas').after(div);
   }
 
   /** 보이는 쪽만 [사각형, 쪽 번호] 로 (한 페이지 보기에서는 현재 쪽 하나) */

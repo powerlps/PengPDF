@@ -861,6 +861,52 @@ export class Pane {
     });
   }
 
+  // ---------- 글자 고르기 / 복사 ----------
+  /** 본문에서 끌어 고른 글자 (없으면 '') */
+  selectedText() {
+    const s = document.getSelection();
+    if (!s || s.isCollapsed || !s.rangeCount || !this.main.el.contains(s.getRangeAt(0).commonAncestorContainer)) return '';
+    // 글자 층에 든 빈 문자와 합자(ﬁ 등)를 보통 글자로
+    return s.toString().replace(/\0/g, '').replace(/[ﬀ-ﭏ]/g, (c) => c.normalize('NFKC'));
+  }
+
+  /** 고른 글자를 클립보드로. 고른 글자가 없으면 false */
+  copyText() {
+    const text = this.selectedText();
+    if (!text) return false;
+    navigator.clipboard.writeText(text)
+      .then(() => ctx.status(`글자 ${text.length}자를 복사했습니다.`))
+      .catch((err) => ctx.status(`복사하지 못했습니다: ${err.message}`, 'error'));
+    return true;
+  }
+
+  bindTextEvents() {
+    const m = this.main.el;
+    // 끄는 동안 글자 없는 곳에서도 고른 범위가 튀지 않게 (.endOfContent 가 쪽 전체를 덮음)
+    m.addEventListener('pointerdown', (e) => {
+      const tl = e.button === 0 && e.target.closest('.textLayer');
+      if (tl) tl.classList.add('selecting');
+    });
+    const done = () => m.querySelectorAll('.textLayer.selecting').forEach((el) => el.classList.remove('selecting'));
+    document.addEventListener('pointerup', done);
+    window.addEventListener('blur', done);
+    m.addEventListener('copy', (e) => {
+      const text = this.selectedText();
+      if (!text) return;
+      e.preventDefault();
+      e.clipboardData.setData('text/plain', text);
+    });
+    // 고른 글자를 끌어 옮기지 않는다 (쪽 끌기·파일 놓기와 헷갈림)
+    m.addEventListener('dragstart', (e) => { if (!ctx.drag) e.preventDefault(); });
+    m.addEventListener('contextmenu', (e) => {
+      if (!this.selectedText()) return;
+      e.preventDefault();
+      ctx.showMenu(e.clientX, e.clientY, [
+        { label: '복사 (Ctrl+C)', icon: 'copy', run: () => this.copyText() },
+      ]);
+    });
+  }
+
   toggleThumbs() {
     const hidden = this.root.classList.toggle('no-thumbs');
     localStorage.setItem(`thumbs-hidden-${this.side}`, hidden ? '1' : '0');
@@ -904,6 +950,7 @@ export class Pane {
     };
     this.bindCropEvents();
     this.bindVScroll();
+    this.bindTextEvents();
     this.root.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-act]');
       if (b && acts[b.dataset.act]) acts[b.dataset.act]();

@@ -29,6 +29,7 @@ export const ICONS = {
   close: svg(`<path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="#7a828d" stroke-width="1.8"/>`),
   crop: svg(`<rect x="5.5" y="5.5" width="9" height="9" fill="#dfe8f5"/><path d="M5 1v14h14" fill="none" stroke="#3d6db3" stroke-width="2.2"/><path d="M1 5h14v14" fill="none" stroke="#566070" stroke-width="2.2"/>`),
   swap: svg(`<rect x="1.5" y="3.5" width="6.5" height="13" fill="#fff" stroke="#3d6db3"/><rect x="12" y="3.5" width="6.5" height="13" fill="#fff" stroke="#3d6db3"/><path d="M6 7.5h8" stroke="#2d8a2d" stroke-width="1.8"/><path d="M13 5l3.2 2.5L13 10z" fill="#2d8a2d"/><path d="M14 12.5H6" stroke="#e67e22" stroke-width="1.8"/><path d="M7 10l-3.2 2.5L7 15z" fill="#e67e22"/>`),
+  copy: svg(`<rect x="2.5" y="2.5" width="10" height="12" fill="#fff" stroke="#6f7c8e"/><rect x="7.5" y="5.5" width="10" height="12" fill="#fff" stroke="#3d6db3"/><path d="M9.5 9h6M9.5 11.5h6M9.5 14h4" stroke="#9aa9bd"/>`),
   selectAll: svg(`<rect x="2.5" y="2.5" width="15" height="15" fill="none" stroke="#3d6db3" stroke-dasharray="2 1.5"/><path d="M6 10l3 3 5-6" fill="none" stroke="#2d8a2d" stroke-width="2"/>`),
 };
 

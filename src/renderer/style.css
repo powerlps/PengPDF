@@ -242,6 +242,41 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
 .crop-box i[data-h="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
 .crop-box i[data-h="w"] { left: 0; top: 50%; cursor: ew-resize; }
 
+/* ---------- 글자 고르기: 쪽 그림 위의 투명 글자 층 (pdf.js 뷰어의 .textLayer 를 옮겨 옴) ---------- */
+.textLayer {
+  position: absolute; inset: 0; overflow: clip; z-index: 0;
+  text-align: initial; line-height: 1; letter-spacing: normal; word-spacing: normal;
+  text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; caret-color: CanvasText;
+  --scale-round-x: 1px; --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.textLayer span, .textLayer br {
+  color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text;
+}
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent { display: contents; }
+.textLayer span[role="img"] { user-select: none; cursor: default; }
+.textLayer ::selection { background: rgba(0, 100, 255, .3); color: transparent; }
+.textLayer br::selection { background: transparent; }
+.textLayer .endOfContent {
+  display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none;
+}
+.textLayer.selecting .endOfContent { top: 0; }
+/* 자르기 중에는 글자를 고르지 않고 영역만 고른다 */
+.pane.crop-mode .textLayer { pointer-events: none; }
+
 /* ---------- 대화상자 (페이지 상자 설정) ---------- */
 .crop-dialog { width: 760px; max-width: calc(100vw - 24px); }
 .cd-body { padding: 8px 14px 0; display: flex; flex-direction: column; gap: 8px; }
