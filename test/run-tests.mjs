@@ -290,6 +290,47 @@ const tests = {
     ink.commit(p, { add: [c] });
     assert.equal(ink.redo(p), false); // 새로 그리면 다시 하기 기록은 없어짐
   },
+  async '판서 저장 글: 좌표 바꿔 적고 읽기, 틀린 것은 버림, 글자 고치기·찾기'() {
+    const toPdf = (x, y) => [x, 800 - y]; // 쪽 좌표 → PDF (세로 뒤집기)
+    const toView = (x, y) => [x, 800 - y];
+    const items = [
+      ink.makeItem({ type: 'stroke', tool: 'marker', color: '#fff200', w: 10, pts: [1.234, 2, 3, 4] }),
+      ink.makeItem({ type: 'rect', tool: 'pen', color: '#ff5a5a', w: 2, a: [10, 20], b: [30, 40] }),
+      ink.makeItem({ type: 'text', color: '#111111', size: 12, x: 50, y: 60, text: '한글\nok', wd: 20, ht: 30 }),
+    ];
+    const str = ink.serializeInk(items, toPdf);
+    assert.equal(ink.serializeInk([], toPdf), null);
+    const back = ink.parseInk(str, toView).items;
+    assert.deepEqual(back.map((it) => it.type), ['stroke', 'rect', 'text']);
+    assert.deepEqual(back[0].pts, [1.23, 2, 3, 4]);
+    assert.equal(back[0].tool, 'marker');
+    assert.deepEqual([back[1].a, back[1].b], [[10, 20], [30, 40]]);
+    assert.deepEqual([back[2].x, back[2].y, back[2].text], [50, 60, '한글\nok']);
+    const styled = ink.parseInk(ink.serializeInk([{ ...items[2], font: 3, lh: 2 }], toPdf), toView).items[0];
+    assert.deepEqual([styled.font, styled.lh], [3, 2]); // 글꼴·줄 간격도 저장
+    assert.equal(ink.parseInk(ink.serializeInk([{ ...items[2], font: 99 }], toPdf), toView).items.length, 0); // 없는 글꼴은 버림
+    assert.equal(ink.textBox('a\nb', 10, () => 5, 0, 2).ht, 40); // 줄 간격 2배 → 높이 2줄 × 10 × 2
+    assert.ok(back[0].id !== items[0].id); // 새 번호
+    const bad = JSON.stringify({ v: 1, items: [{ type: 'stroke', color: 'red', w: 1, pts: [0, 0] }, { type: 'zz', color: '#000000' }, { type: 'line', color: '#000000', w: 1, a: [0, 0], b: [1] }] });
+    assert.equal(ink.parseInk(bad, toView).items.length, 0);
+    assert.equal(ink.parseInk('{깨짐', toView).items.length, 0);
+    const t = items[2];
+    const m = (font, s) => s.length * 6;
+    const big = ink.withText(t, { size: 20, text: 'abc' }, m);
+    assert.deepEqual([big.id, big.size, big.wd, big.ht], [t.id, 20, 18, 25]);
+    assert.equal(ink.textAt(items, 55, 65, 0), t);
+    assert.equal(ink.textAt(items, 15, 25, 0), null); // 글자가 아닌 것은 안 고름
+  },
+  async '판서 PDF 저장: 쪽마다 넣기·지우기, 쪽 수 표시, 쪽을 옮기면 따라감'() {
+    const b = await ops.setInk(fx('labeled-a.pdf'), ['{"v":1,"items":[]}', undefined, '{"한":1}']);
+    assert.deepEqual(await ops.getInk(b), ['{"v":1,"items":[]}', null, '{"한":1}', null, null]);
+    assert.equal(await ops.inkCountInfo(b), 2);
+    assert.deepEqual((await ops.getInk(await ops.movePages(b, [2], 0))).slice(0, 2), ['{"한":1}', '{"v":1,"items":[]}']);
+    const c = await ops.setInk(b, [null]);
+    assert.deepEqual(await ops.getInk(c), [null, null, '{"한":1}', null, null]);
+    assert.equal(await ops.inkCountInfo(await ops.setInk(c, [undefined, undefined, null])), 0);
+    assert.equal(await ops.inkCountInfo(await ops.deletePages(b, [0])), 1);
+  },
   async '판서: 지우개 닿음 판정·Shift 직선 맞춤·좌표 변환'() {
     const s = { type: 'stroke', w: 2, pts: [0, 0, 100, 0] };
     assert.ok(ink.hitItem(s, 50, 5, 4)); // 반지름 4 + 굵기 반 1 = 5

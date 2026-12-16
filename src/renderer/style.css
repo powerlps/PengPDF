@@ -426,6 +426,9 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
 
 /* ---------- 발표 화면: 판서 ---------- */
 .presenter > .pr-ink { position: absolute; left: 0; top: 0; pointer-events: none; }
+/* 형광펜 층: 곱하기로 섞어 아래 글씨가 또렷이 비친다 */
+.presenter > .pr-ink-mark { mix-blend-mode: multiply; }
+.presenter.inking.ink-over-text[data-ink-tool="text"] { cursor: move; }
 .presenter.inking[data-ink-tool="pen"], .presenter.inking[data-ink-tool="marker"] { cursor: crosshair; }
 .presenter.inking[data-ink-tool="eraser"] { cursor: none; }
 .presenter.inking[data-ink-tool="text"] { cursor: text; }
@@ -452,7 +455,7 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
 .ink-panel button[data-act="lock"].on { color: #ffd43b; }
 .ink-color i { width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); box-sizing: border-box; }
 .ink-color.on i { box-shadow: 0 0 0 2px #1c1c1e, 0 0 0 4px #0a84ff; border-color: transparent; }
-.ink-size i { display: block; border-radius: 50%; }
+.ink-size i { display: block; border-radius: 50%; background: #fff; }
 .ink-size.on { background: #123a66 !important; }
 .ink-foot { display: flex; flex-direction: column; align-items: center; gap: 4px; border-top: 1px solid #3a3a3c; padding-top: 5px; }
 .ink-nav { display: flex; gap: 6px; }
@@ -467,3 +470,40 @@ body:not(.dual) .pane[data-side="right"], body:not(.dual) .splitter { display: n
   position: absolute; z-index: 2; margin: 0; padding: 0 2px; min-width: 40px; overflow: hidden; resize: none; white-space: pre;
   background: rgba(255,255,255,.08); border: 1.5px dashed #0a84ff; border-radius: 3px; outline: none; caret-color: currentColor;
 }
+
+/* 색 칸 팔레트 (색 칸을 꾹 누르면) */
+.ink-pop {
+  position: absolute; left: calc(100% + 10px); top: 0; z-index: 3; width: 236px; padding: 10px;
+  background: #1c1c1e; border: 1px solid #3a3a3c; border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.5);
+}
+.ink-pop-title { margin: 0 2px 8px; color: #fff; font-weight: bold; }
+.ink-pop-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.ink-panel .ink-pop button.ink-pop-c { width: 34px; height: 32px; border-radius: 8px; }
+.ink-pop-c i { width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); box-sizing: border-box; }
+.ink-pop-c.on i { box-shadow: 0 0 0 2px #1c1c1e, 0 0 0 4px #0a84ff; border-color: transparent; }
+.ink-pop-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #3a3a3c; }
+.ink-pop-more { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ink-pop-more input { width: 28px; height: 24px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.ink-panel .ink-pop button.ink-pop-reset { width: auto; height: 26px; padding: 0 10px; background: #2c2c2e; font: 12px "Malgun Gothic", sans-serif; }
+
+/* 글자 도구: 굵기 칸 → 글자 크기 칸 (숫자) */
+.ink-tsize { display: none; font: bold 12px "Malgun Gothic", sans-serif; color: #fff; }
+.ink-panel.text-mode .ink-size i { display: none; }
+.ink-panel.text-mode .ink-tsize { display: inline; }
+.ink-pop-step { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 8px; }
+.ink-panel .ink-pop-step button { width: 34px; height: 30px; background: #2c2c2e; font-size: 18px; }
+.ink-pop-val { min-width: 44px; text-align: center; font: bold 18px "Malgun Gothic", sans-serif; color: #fff; }
+.ink-pop-grid.sizes { grid-template-columns: repeat(6, 1fr); }
+.ink-panel .ink-pop button.ink-pop-s { width: 34px; height: 28px; border-radius: 7px; font: 12px "Malgun Gothic", sans-serif; }
+.ink-panel .ink-pop button.ink-pop-s.on { background: #0a84ff; color: #fff; }
+.ink-pop-hint { display: inline-flex; align-items: center; gap: 6px; color: #aaa; }
+.ink-pop-sample { color: #fff; line-height: 1; font-weight: normal; }
+
+/* 글자 설정 (A 버튼 꾹 누르기): 글꼴·줄 간격 */
+.ink-pop-sub { margin: 8px 2px 5px; color: #aaa; }
+.ink-pop-fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.ink-panel .ink-pop button.ink-pop-f { width: auto; height: 32px; padding: 0 8px; justify-content: flex-start; background: #2c2c2e; font-size: 15px; }
+.ink-pop-lhs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.ink-panel .ink-pop button.ink-pop-lh { width: auto; height: 28px; background: #2c2c2e; font: 12px "Malgun Gothic", sans-serif; }
+.ink-panel .ink-pop button.ink-pop-f.on, .ink-panel .ink-pop button.ink-pop-lh.on { background: #0a84ff; color: #fff; }
+.ink-pop-preview { margin-top: 10px; padding: 6px 8px; background: #fff; color: #111; border-radius: 6px; white-space: pre; }

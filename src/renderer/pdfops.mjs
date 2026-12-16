@@ -1,6 +1,6 @@
 // PDF 페이지 조작 (pdf-lib). 모든 함수는 바이트를 받아 새 바이트를 돌려준다.
 // 렌더러와 Node 테스트가 같은 파일을 쓰도록 상대 경로로 pdf-lib 를 가져온다.
-import { PDFDocument, PDFName, PDFArray, PDFNumber, PDFDict, PDFPageLeaf, degrees } from '../../node_modules/pdf-lib/dist/pdf-lib.esm.js';
+import { PDFDocument, PDFName, PDFArray, PDFNumber, PDFDict, PDFPageLeaf, PDFRawStream, decodePDFRawStream, degrees } from '../../node_modules/pdf-lib/dist/pdf-lib.esm.js';
 import { normalizeOptions, normRect } from './present.mjs';
 
 const load = (bytes) => PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
@@ -9,6 +9,7 @@ const load = (bytes) => PDFDocument.load(bytes, { ignoreEncryption: true, update
 // 저장할 때마다 문서 정보의 발표 영역 개수를 실제와 맞춘다 (쪽을 지우거나 다른 문서로 복사해도 맞게)
 const save = (doc) => {
   syncRegionCount(doc);
+  syncInkCount(doc);
   return doc.save({ addDefaultPage: false });
 };
 
@@ -307,4 +308,53 @@ export async function setPresentation(bytes, { regions, options }) {
   const o = normalizeOptions(options);
   doc.catalog.set(PRESENT_KEY, ctx.obj({ Show: PDFName.of(o.show), Mask: PDFName.of(o.mask), EmptyPages: PDFName.of(o.emptyPages) }));
   return save(doc);
+}
+
+// ---------- 판서 ----------
+// 쪽마다 /PengPDFInk = 압축한 스트림(UTF-8 JSON, ink.mjs 의 serializeInk). 다른 PDF 보기 프로그램에는 보이지 않는다.
+// 문서 정보에 판서가 있는 쪽 수(PengPDFInkPages)를 적어, 파일 전체를 읽지 않고 판서가 있는지 알 수 있게 한다.
+const INK_KEY = PDFName.of('PengPDFInk');
+export const INK_COUNT_INFO = 'PengPDFInkPages';
+
+function syncInkCount(doc) {
+  let n = 0;
+  doc.catalog.Pages().traverse((node) => {
+    if (node instanceof PDFPageLeaf && node.get(INK_KEY)) n++;
+  });
+  const key = PDFName.of(INK_COUNT_INFO);
+  if (n) { doc.getInfoDict().set(key, PDFNumber.of(n)); return; }
+  const ref = doc.context.trailerInfo.Info;
+  const info = ref && doc.context.lookup(ref);
+  if (info instanceof PDFDict && info.has(key)) info.delete(key);
+}
+
+/** 쪽마다 판서 글 (없으면 null) */
+export async function getInk(bytes) {
+  const doc = await load(bytes);
+  return doc.getPages().map((page) => {
+    try {
+      const st = page.node.lookupMaybe(INK_KEY, PDFRawStream);
+      return st ? new TextDecoder().decode(decodePDFRawStream(st).decode()) : null;
+    } catch { return null; }
+  });
+}
+
+/** 판서 쓰기. list[i]: 글 = 넣기, null = 지우기, undefined = 그대로 */
+export async function setInk(bytes, list) {
+  const doc = await load(bytes);
+  doc.getPages().forEach((page, i) => {
+    const v = list[i];
+    if (v === undefined) return;
+    if (v === null) { page.node.delete(INK_KEY); return; }
+    page.node.set(INK_KEY, doc.context.register(doc.context.flateStream(new TextEncoder().encode(v))));
+  });
+  return save(doc);
+}
+
+/** 문서 정보의 판서 쪽 수 (테스트·점검용) */
+export async function inkCountInfo(bytes) {
+  const doc = await load(bytes);
+  const ref = doc.context.trailerInfo.Info;
+  const info = ref && doc.context.lookup(ref);
+  return (info instanceof PDFDict && info.lookupMaybe(PDFName.of(INK_COUNT_INFO), PDFNumber)?.asNumber()) || 0;
 }

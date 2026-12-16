@@ -1,12 +1,13 @@
 // 발표(프레젠테이션) 화면: 전체 화면에 한 단계(영역 또는 쪽 전체)씩.
 // 휠 = 확대·축소, Ctrl+휠 = 미세 조절, 끌기 = 이동, 클릭·→·PgDn·Space = 다음, 오른쪽 클릭·←·PgUp = 이전, Esc = 끝.
 // P = 판서 (ink-board.js): 판서 중에는 마우스로 쓰고, 넘기기는 키보드·패널의 < > 로.
+//     판서는 발표를 끝낼 때 문서에 넣는다 (저장하면 PDF 에 들어가고, 다음 발표 때 다시 보임).
 //
 // 그리기: 쪽 전체를 한 번 그려 둔 그림(base)을 CSS 변환으로 바로 따라 움직이고, 움직임이 멈추면
 // 화면에 보이는 부분만 화면 해상도로 다시 그린 그림(detail)을 얹는다 → 확대해도 또렷하고 반응이 빠르다.
 import { buildSteps, startStep, fitView, zoomAt, wheelFactor, normalizeOptions, toViewportRect } from './present.mjs';
 import { shortcuts } from './shortcuts-dialog.js';
-import { InkBoard } from './ink-board.js';
+import { InkBoard, loadInk, saveInk } from './ink-board.js';
 
 const BASE_MAX_PIXELS = 12e6; // 쪽 전체 그림의 최대 화소 수
 const DETAIL_DELAY = 120; // 움직임이 멈추고 이만큼 뒤에 또렷하게 다시 그림(ms)
@@ -17,6 +18,8 @@ const MASK_COLOR = { black: '#000', white: '#fff' };
 let current = null; // 열려 있는 발표 (한 번에 하나)
 
 export function isPresenting() { return !!current; }
+/** 자체 점검용: 열려 있는 발표 */
+export const currentPresenter = () => current;
 
 /** 발표 시작. data: { regions, options } (쪽마다 PDF 좌표 영역) */
 export async function startPresentation(pane, data) {
@@ -44,6 +47,7 @@ class Presenter {
 
   // ---------- 화면 ----------
   async open() {
+    await loadInk(this.pane); // 문서에 저장된 판서
     const el = document.createElement('div');
     el.className = 'presenter';
     el.tabIndex = -1;
@@ -85,6 +89,7 @@ class Presenter {
     // 보던 쪽으로 본문을 옮겨 둔다
     if (this.page) this.pane.goTo(this.page.index, { instant: true });
     this.pane.main.el.focus();
+    saveInk(this.pane, this.pdf); // 바뀐 판서를 문서에 넣는다
   }
 
   get screen() { return { w: this.el.clientWidth, h: this.el.clientHeight }; }
@@ -266,6 +271,7 @@ class Presenter {
 
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
+      if (this.ink.on && this.ink.wheel(e)) return; // 고른 판서 글자 크기
       if (this.ink.on && this.ink.locked) return; // 화면 고정
       this.zoom(wheelFactor(e.deltaY, e.ctrlKey), e.clientX, e.clientY);
     }, { passive: false });

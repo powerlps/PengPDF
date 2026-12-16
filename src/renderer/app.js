@@ -425,6 +425,7 @@ if (new URLSearchParams(location.search).has('selftest')) {
   // 열 번째 화면: 발표 중 판서
   window.__scene10 = async () => {
     document.getElementById('ks-cancel').click();
+    localStorage.removeItem('ink'); // 앞 점검에서 바꾼 판서 색 → 기본값으로
     const R = ctx.panes.right;
     R.goTo(0, { instant: true });
     await R.present();
@@ -440,8 +441,7 @@ if (new URLSearchParams(location.search).has('selftest')) {
     drag(circ);
     el.querySelector('.ink-panel [data-color="2"]').click();
     drag([[W * 0.3, H * 0.42], [W * 0.62, H * 0.42]], { shiftKey: true });
-    el.querySelector('.ink-panel [data-tool="marker"]').click();
-    el.querySelector('.ink-panel [data-color="4"]').click();
+    el.querySelector('.ink-panel [data-tool="marker"]').click(); // 형광펜 기본색(노랑)
     drag([[W * 0.3, H * 0.55], [W * 0.45, H * 0.551], [W * 0.66, H * 0.552]]);
     el.querySelector('.ink-panel [data-tool="pen"]').click();
     el.querySelector('.ink-panel [data-color="0"]').click();
@@ -981,9 +981,37 @@ if (new URLSearchParams(location.search).has('selftest')) {
         check('Ctrl+Y → 다시 하기', items().map((x) => x.type), ['stroke', 'line', 'rect']);
         key('e', 'KeyE');
         await drag([[cx - 50, cy - 140], [cx - 50, cy - 100], [cx - 50, cy - 60]]);
-        check('지우개(E): 닿은 손글씨만 지움', items().map((x) => x.type), ['line', 'rect']);
+        check('지우개(E): 닿은 손글씨만 지움 → 쓰던 펜으로 돌아감', [items().map((x) => x.type), panel.querySelector('[data-tool="pen"]').classList.contains('on')], [['line', 'rect'], true]);
         key('z', 'KeyZ', { ctrlKey: true });
         check('지운 것 되돌리기 → 원래 순서', items().map((x) => x.type), ['stroke', 'line', 'rect']);
+        // 형광펜: 펜과 다른 기본색(형광), 따로 된 곱하기 층에 그림
+        key('2', 'Digit2');
+        await drag([[cx + 200, cy + 250], [cx + 300, cy + 251], [cx + 400, cy + 252]]);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        {
+          const mk = items()[3];
+          const mc = el.querySelector('.pr-ink-mark');
+          const d = mc.getContext('2d').getImageData(Math.round((cx + 300) * devicePixelRatio), Math.round((cy + 251) * devicePixelRatio), 1, 1).data;
+          check('형광펜: 형광 기본색(펜과 다름), 곱하기 층에 그림', [mk && mk.tool, mk && mk.color, getComputedStyle(mc).mixBlendMode, d[3] > 0], ['marker', '#fff200', 'multiply', true]);
+        }
+        // 색 칸 꾹 누르기(오른쪽 클릭) → 팔레트 → 그 칸 색 바꾸기 (형광펜 칸)
+        panel.querySelector('[data-color="3"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        const pop = panel.querySelector('.ink-pop');
+        const pick = pop && pop.querySelector('.ink-pop-c[data-hex="#40ffb0"]');
+        if (pick) pick.click();
+        check('색 칸 팔레트: 열림 → 고르면 그 칸 색이 바뀌고 닫힘', [!!pop, panel.querySelector('[data-color="3"] i').style.background.replace(/\s/g, ''), !panel.querySelector('.ink-pop')], [true, 'rgb(64,255,176)', true]);
+        // 굵기: 펜·형광펜 따로 (형광펜에서 바꿔도 펜은 그대로)
+        {
+          const onSize = () => Number(panel.querySelector('.ink-size.on').dataset.size);
+          panel.querySelector('[data-size="3"]').click();
+          const m = onSize();
+          key('1', 'Digit1');
+          const p1 = onSize();
+          key('2', 'Digit2');
+          check('굵기: 펜·형광펜 따로 기억', [m, p1, onSize()], [3, 1, 3]);
+          panel.querySelector('[data-size="1"]').click();
+        }
+        key('z', 'KeyZ', { ctrlKey: true }); // 형광펜 줄 되돌리기
         key('t', 'KeyT');
         ptr('pointerdown', cx - 200, cy + 200);
         await wait(60);
@@ -998,11 +1026,71 @@ if (new URLSearchParams(location.search).has('selftest')) {
         check('글자(T): 누른 곳에 칸 → Enter 로 넣기', [!!ta, tx && tx.type, tx && tx.text, !el.querySelector('.ink-text')], [true, 'text', '판서 글자', true]);
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         { // 실제로 칠해졌는가 (자료만 맞고 그림이 안 보이는 경우를 잡는다)
-          const cv = el.querySelector('.pr-ink');
+          const cv = el.querySelector('.pr-ink:not(.pr-ink-mark)');
           const g = cv.getContext('2d');
           const dpr = window.devicePixelRatio || 1;
           const inked = (x, y, w, h) => { const d = g.getImageData(Math.round(x * dpr), Math.round(y * dpr), Math.round(w * dpr), Math.round(h * dpr)).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) return true; return false; };
           check('판서가 화면에 그려짐 (직선·글자 자리 화소)', [inked(cx + 40, cy - 6, 20, 12), inked(cx - 200, cy + 195, 80, 45), inked(cx + 300, cy - 300, 20, 20)], [true, true, false]);
+        }
+        // 쓴 글자 누르기 → 고르기, 휠 → 크기, 끌기 → 옮기기, 색 칸 → 색, 두 번 누르기 → 고치기
+        {
+          const { currentPresenter } = await import('./presenter.js');
+          const board = currentPresenter().ink;
+          const view = currentPresenter().view;
+          const at = (it) => [it.x * view.z + view.ox + 10, it.y * view.z + view.oy + 8];
+          const click = async (x, y) => { ptr('pointerdown', x, y); ptr('pointerup', x, y); await wait(10); };
+          const t0 = items()[3];
+          await click(...at(t0));
+          check('글자 도구로 쓴 글자 누르기 → 고름 (새 칸 안 열림)', [board.selItem && board.selItem.id, !el.querySelector('.ink-text')], [t0.id, true]);
+          const nUndo = inkOf(L.pdf, 2).undo.length;
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+          const t1 = items()[3];
+          check('고른 글자 + 휠 → 글자 크기 (화면은 그대로, 되돌리기 한 번)', [near(t1.size / t0.size, 1.21, 0.001), t1.wd > t0.wd, currentPresenter().view === view, inkOf(L.pdf, 2).undo.length - nUndo], [true, true, true, 1]);
+          await wait(500); // 두 번 누르기로 보지 않게
+          const [sx, sy] = at(t1);
+          ptr('pointerdown', sx, sy);
+          ptr('pointermove', sx + 30, sy + 10);
+          ptr('pointermove', sx + 60, sy + 20);
+          ptr('pointerup', sx + 60, sy + 20);
+          await wait(10);
+          const t2 = items()[3];
+          check('고른 글자 끌기 → 옮기기', [near((t2.x - t1.x) * view.z, 60, 0.01), near((t2.y - t1.y) * view.z, 20, 0.01), t2.text], [true, true, '판서 글자']);
+          panel.querySelector('[data-color="2"]').click();
+          check('고른 글자 + 색 칸 → 글자 색 (글자 색은 펜 색과 따로)', [t0.color, items()[3].color, board.textColorSlot, board.penColor, panel.querySelector('[data-color="0"] i').style.background.replace(/\s/g, '')], ['#111111', '#2f6fe4', 2, 0, 'rgb(17,17,17)']);
+          // 글자 도구: 굵기 칸 → 글자 크기 칸, 꾹 누르면(오른쪽 클릭) 그 칸 크기 바꾸기
+          const sizes = () => [...panel.querySelectorAll('.ink-size .ink-tsize')].map((b) => b.textContent);
+          check('글자 도구: 굵기 칸이 글자 크기 칸으로', [panel.classList.contains('text-mode'), sizes()], [true, ['18', '26', '36', '52']]);
+          panel.querySelector('[data-size="3"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+          const sp = panel.querySelector('.ink-pop-size');
+          if (sp) sp.querySelector('[data-step="1"]').click();
+          const stepped = [!!panel.querySelector('.ink-pop-size'), sp && sp.querySelector('.ink-pop-val').textContent];
+          const p72 = sp && sp.querySelector('.ink-pop-s[data-px="72"]');
+          if (p72) p72.click();
+          check('크기 칸 꾹 누르기 → + 는 열어 둔 채, 값 고르면 닫힘 → 칸·고른 글자 크기', [!!sp, ...stepped, sizes()[3], !panel.querySelector('.ink-pop'), near(items()[3].size * view.z, 72, 0.01)], [true, true, '54', '72', true, true]);
+          panel.querySelector('[data-size="1"]').click(); // 다시 26 (아래 점검이 쓰는 크기와 상관없음)
+          // A(글자) 버튼 꾹 누르기(오른쪽 클릭) → 글꼴·줄 간격, 고른 글자에도 적용
+          panel.querySelector('[data-tool="text"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+          const tp = panel.querySelector('.ink-pop-text');
+          if (tp) { tp.querySelector('[data-font="3"]').click(); tp.querySelector('[data-lh="2"]').click(); }
+          const tl = items()[3];
+          check('A 꾹 누르기 → 글꼴·줄 간격 (고른 글자에 적용, 창은 열린 채)', [!!tp, tl.font, tl.lh, near(tl.ht, tl.size * 2, 1e-6), !!panel.querySelector('.ink-pop-text'), tp && tp.querySelector('.ink-pop-f.on').textContent], [true, 3, 2, true, true, '바탕']);
+          key('Escape', 'Escape');
+          check('글자 설정 창 Esc → 창만 닫힘 (글자는 고른 채)', [!panel.querySelector('.ink-pop'), !!board.selItem], [true, true]);
+          await wait(500);
+          await click(...at(items()[3]));
+          await click(...at(items()[3]));
+          await wait(30);
+          const ta2 = el.querySelector('.ink-text');
+          check('글자 두 번 누르기 → 고치기 칸 (내용 그대로)', [!!ta2, ta2 && ta2.value], [true, '판서 글자']);
+          if (ta2) {
+            ta2.value = '고친 글자';
+            ta2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          }
+          await wait(10);
+          check('고친 글자: 같은 자리·색, 판서 개수 그대로', [items().length, items()[3].text, items()[3].x, items()[3].color], [4, '고친 글자', t2.x, '#2f6fe4']);
+          key('Escape', 'Escape');
+          check('고른 글자에서 Esc → 고르기만 풀림 (판서는 켜져 있음)', [board.selItem, panel.hidden], [null, false]);
         }
         key('Delete', 'Delete');
         check('Delete → 이 쪽 판서 모두 지우기 (되돌리기 가능)', items().length, 0);
@@ -1015,6 +1103,25 @@ if (new URLSearchParams(location.search).has('selftest')) {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await wait(300);
       check('Esc → 발표 끝 (본문은 보던 쪽)', [!!pr(), L.current], [false, 2]);
+      // 발표를 끝내면 판서를 문서에 넣는다 → 다시 발표하면 PDF 에서 읽어 그대로
+      {
+        const { inkSaved, inkOf } = await import('./ink-board.js');
+        const savedInk = await inkSaved();
+        const inPdf = await ops.getInk(await L.getBytes());
+        const parsed = inPdf[2] ? JSON.parse(inPdf[2]).items.map((x) => x.type) : null;
+        check('발표 끝 → 판서를 문서에 넣음 (저장 안 된 문서, 3쪽만)', [savedInk, L.dirty, parsed, inPdf.filter(Boolean).length, await ops.inkCountInfo(await L.getBytes())], [true, true, ['stroke', 'line', 'rect', 'text'], 1, 1]);
+        L.goTo(2, { instant: true });
+        await L.present();
+        for (let k = 0; k < 60 && !(pr() && pr().querySelector('.pr-world').style.transform); k++) await wait(50);
+        await wait(300);
+        const back = (inkOf(L.pdf, 2) || { items: [] }).items;
+        check('다시 발표 → PDF 의 판서가 그대로 (글자·자리)', [back.map((x) => x.type), back[3] && back[3].text], [['stroke', 'line', 'rect', 'text'], '고친 글자']);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await wait(200);
+        check('안 바꾸고 끝내면 다시 넣지 않음', await inkSaved(), false);
+        await L.undo(); // 판서 넣기 되돌리기
+        check('되돌리기 → 문서에서 판서 빠짐', (await ops.getInk(await L.getBytes())).filter(Boolean).length, 0);
+      }
       // 설정: 주변도 보이기 + 흰색 가림 → 저장 → 다시 읽기
       await L.startRegions();
       L.rg.draftOptions = { show: 'context', mask: 'white', emptyPages: 'skip' };
