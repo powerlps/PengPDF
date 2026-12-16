@@ -156,6 +156,9 @@ export class InkBoard {
       text: { colors: 'textColors', slot: 'textColorSlot', defaults: TEXT_COLORS, palette: PEN_PALETTE, label: '글자' },
     }[kind];
   }
+  /** 굵기·글자 크기의 기준 배율: 지금 단계의 화면 맞춤 배율.
+   *  휠로 확대·축소한 채 써도 같은 설정이면 쪽 위에서 같은 굵기·크기가 된다 (화면 맞춤일 때 설정한 px 로 보임) */
+  get baseZ() { return (this.p.fit && this.p.fit.z) || (this.p.view && this.p.view.z) || 1; }
   get textHex() { return this.textColors[this.textColorSlot]; }
   get penHex() { return this.penColors[this.penColor]; }
   get markerHex() { return this.markerColors[this.markerColor]; }
@@ -346,8 +349,8 @@ export class InkBoard {
   /** 글자 크기 칸 값을 열린 글자 칸·고른 글자에 */
   applyTextSize() {
     const px = this.textSizes[this.textSlot];
-    if (this.textEl) { this.textPx = px; this.styleText(); }
-    else if (this.selItem && this.p.view) this.replaceText(this.selItem, { size: px / this.p.view.z });
+    if (this.textEl) { this.textPx = px * (this.p.view.z / this.baseZ); this.styleText(); }
+    else if (this.selItem && this.p.view) this.replaceText(this.selItem, { size: px / this.baseZ });
   }
 
   /** 꾹 누를 수 있는 칸이면 여는 함수 */
@@ -599,7 +602,7 @@ export class InkBoard {
   wheel(e) {
     const it = this.on && this.tool === 'text' && !this.textEl ? this.selItem : null;
     if (!it || !this.p.view) return false;
-    const { z } = this.p.view;
+    const z = this.baseZ; // 글자 크기는 화면 맞춤 기준 px (크기 칸 숫자와 같은 단위)
     const px = Math.max(TEXT_MIN_PX, Math.min(TEXT_MAX_PX, it.size * z * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
     const nu = withText(it, { size: px / z }, this.measure);
     const ink = this.pageInk();
@@ -774,7 +777,7 @@ export class InkBoard {
     }
     // 펜·형광펜: Shift 직선, C 원, R 사각형, 아니면 손글씨
     const tool = this.tool;
-    const w = (tool === 'marker' ? MARKER_PX : PEN_PX)[this.size] / view.z;
+    const w = (tool === 'marker' ? MARKER_PX : PEN_PX)[this.size] / this.baseZ; // 확대해도 같은 굵기 (쪽 기준)
     const color = tool === 'marker' ? this.markerHex : this.penHex;
     const shape = e.shiftKey ? 'line' : (this.held.has('c') ? 'ellipse' : (this.held.has('r') ? 'rect' : null));
     this.live = shape
@@ -879,7 +882,7 @@ export class InkBoard {
     this.textEl = t;
     this.textAt = [x, y];
     this.textEdit = item;
-    this.textPx = item ? item.size * this.p.view.z : this.textSizes[this.textSlot];
+    this.textPx = item ? item.size * this.p.view.z : this.textSizes[this.textSlot] * (this.p.view.z / this.baseZ);
     this.textColor = item ? item.color : this.textHex;
     this.textFontCur = item ? (item.font || 0) : this.textFont;
     this.textLhCur = item ? (item.lh || LINE_HEIGHT) : this.textLh;

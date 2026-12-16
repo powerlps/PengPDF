@@ -980,6 +980,10 @@ if (new URLSearchParams(location.search).has('selftest')) {
         key('l', 'KeyL');
         el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
         check('고정 풀면 판서 중에도 휠 확대 (판서는 쪽 좌표라 함께 커짐)', [world.style.transform !== tr0, items().length], [true, 3]);
+        // 확대한 채 써도 같은 굵기 설정이면 쪽 위 굵기가 같다 (화면 맞춤 기준)
+        await drag([[cx + 150, cy + 150], [cx + 200, cy + 160], [cx + 250, cy + 150]]);
+        check('확대한 채 써도 펜 굵기 같음 (쪽 기준)', [items().length, items()[3] && near(items()[3].w, items()[0].w, 1e-9)], [4, true]);
+        key('z', 'KeyZ', { ctrlKey: true });
         key('0', 'Digit0'); // 화면 맞춤으로 (지우개 위치 계산용)
         await wait(50);
         key('z', 'KeyZ', { ctrlKey: true });
@@ -1133,6 +1137,9 @@ if (new URLSearchParams(location.search).has('selftest')) {
         const inPdf = await ops.getInk(await L.getBytes());
         const parsed = inPdf[2] ? JSON.parse(inPdf[2]).items.map((x) => x.type) : null;
         check('발표 끝 → 판서를 문서에 넣음 (저장 안 된 문서, 3쪽만)', [savedInk, L.dirty, parsed, inPdf.filter(Boolean).length, await ops.inkCountInfo(await L.getBytes())], [true, true, ['stroke', 'line', 'rect', 'text'], 1, 1]);
+        await L.rg.ready;
+        const inkBadges = () => [...L.thumbs.items].map((t) => !t.querySelector('.ink-thumb-badge').hidden);
+        check('판서 있는 쪽은 축소판에 판서 배지', [inkBadges(), L.thumbs.items[2].title], [[...Array(L.count).keys()].map((i) => i === 2), '3쪽 · 판서 있음']);
         L.goTo(2, { instant: true });
         await L.present();
         for (let k = 0; k < 60 && !(pr() && pr().querySelector('.pr-world').style.transform); k++) await wait(50);
@@ -1143,7 +1150,8 @@ if (new URLSearchParams(location.search).has('selftest')) {
         await wait(200);
         check('안 바꾸고 끝내면 다시 넣지 않음', await inkSaved(), false);
         await L.undo(); // 판서 넣기 되돌리기
-        check('되돌리기 → 문서에서 판서 빠짐', (await ops.getInk(await L.getBytes())).filter(Boolean).length, 0);
+        await L.rg.ready;
+        check('되돌리기 → 문서에서 판서 빠짐·배지 없음', [(await ops.getInk(await L.getBytes())).filter(Boolean).length, inkBadges().some(Boolean)], [0, false]);
       }
       // 설정: 주변도 보이기 + 흰색 가림 → 저장 → 다시 읽기
       await L.startRegions();

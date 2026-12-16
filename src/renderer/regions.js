@@ -1,4 +1,4 @@
-// 발표 영역: PDF 에서 읽기, 축소판 배지, 본문에서 영역 지정(끌어서 추가·고르기·옮기기·크기·지우기)
+// 발표 영역: PDF 에서 읽기, 축소판 배지(영역 개수·판서 있는 쪽), 본문에서 영역 지정(끌어서 추가·고르기·옮기기·크기·지우기)
 // 영역은 PDF 기본 좌표 [x0, y0, x1, y1] 로 다룬다 (쪽 회전·자르기와 상관없이 그 자리). 화면에는 보이는 쪽 비율로 바꿔 그린다.
 import * as ops from './pdfops.mjs';
 import { PRESENT_DEFAULTS, normRect, toViewportRect } from './present.mjs';
@@ -13,6 +13,7 @@ export class Regions {
   constructor(pane) {
     this.pane = pane;
     this.data = null; // 문서의 영역·설정 { regions, options } (읽기 전 null)
+    this.inkPages = []; // 쪽마다 PDF 에 저장된 판서가 있는가 (축소판 배지)
     this.ready = Promise.resolve();
     this.token = 0;
     this.editing = false;
@@ -28,17 +29,23 @@ export class Regions {
     const p = this.pane;
     const token = ++this.token;
     this.data = null;
+    this.inkPages = [];
     this.paintBadges();
     this.ready = (async () => {
       const empty = { regions: p.sizes.map(() => []), options: { ...PRESENT_DEFAULTS } };
       let data = empty;
+      let inkPages = [];
       try {
         const pdf = p.pdf;
         if (pdf) {
           const meta = await pdf.getMetadata().catch(() => null);
           const custom = meta && meta.info && meta.info.Custom;
-          const marked = custom && (custom instanceof Map ? custom.get(ops.REGION_COUNT_INFO) : custom[ops.REGION_COUNT_INFO]);
-          if (marked) data = await ops.getPresentation(await p.getBytes());
+          const has = (key) => custom && (custom instanceof Map ? custom.get(key) : custom[key]);
+          const marked = has(ops.REGION_COUNT_INFO);
+          const inked = has(ops.INK_COUNT_INFO);
+          const bytes = marked || inked ? await p.getBytes() : null;
+          if (marked) data = await ops.getPresentation(bytes);
+          if (inked) inkPages = (await ops.getInk(bytes)).map(Boolean);
         }
       } catch (err) {
         console.error(err);
@@ -46,6 +53,7 @@ export class Regions {
       if (token !== this.token) return;
       if (data.regions.length !== p.count) data = empty;
       this.data = data;
+      this.inkPages = inkPages.length === p.count ? inkPages : [];
       this.paintBadges();
     })();
     return this.ready;
@@ -66,7 +74,11 @@ export class Regions {
       const n = cur && cur.regions[i] ? cur.regions[i].length : 0;
       badge.hidden = !n;
       badge.textContent = n ? String(n) : '';
-      el.title = n ? `${i + 1}쪽 · 발표 영역 ${n}개` : '';
+      const inked = !!this.inkPages[i];
+      const ib = el.querySelector('.ink-thumb-badge');
+      if (ib) ib.hidden = !inked;
+      const parts = [n ? `발표 영역 ${n}개` : '', inked ? '판서 있음' : ''].filter(Boolean);
+      el.title = parts.length ? `${i + 1}쪽 · ${parts.join(' · ')}` : '';
     });
   }
 
