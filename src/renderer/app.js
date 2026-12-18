@@ -52,6 +52,7 @@ const toolActs = {
   delete: (p) => p.remove(),
   crop: (p) => p.startCrop(),
   regions: (p) => p.startRegions(),
+  answers: (p) => p.rg.start('answer'),
   present: (p) => p.present(),
   extract: (p) => p.extract(),
   send: (p) => p.send(),
@@ -82,7 +83,9 @@ function refreshToolbar() {
   off('crop', !n);
   tb.crop.classList.toggle('on', !!p.cropping);
   off('regions', !n);
-  tb.regions.classList.toggle('on', !!p.rg.editing);
+  tb.regions.classList.toggle('on', !!p.rg.editing && !p.rg.answerTool);
+  off('answers', !n);
+  tb.answers.classList.toggle('on', !!p.rg.editing && p.rg.answerTool);
   off('present', !n);
   off('dual', false);
   off('swap', !document.body.classList.contains('dual') || (!ctx.panes.left.hasDoc && !ctx.panes.right.hasDoc));
@@ -205,7 +208,7 @@ const keyActs = {
   fitPage: (p) => p.chooseZoom('page'),
 };
 // 막혀 있는 버튼(문서 없음 등)과 같은 기능은 단축키로도 하지 않는다
-const needsButton = new Set(['save', 'saveAs', 'undo', 'print', 'rotL', 'rotR', 'autoRotate', 'delete', 'crop', 'regions', 'present', 'extract', 'send', 'swap']);
+const needsButton = new Set(['save', 'saveAs', 'undo', 'print', 'rotL', 'rotR', 'autoRotate', 'delete', 'crop', 'regions', 'answers', 'present', 'extract', 'send', 'swap']);
 const DIALOGS = ['print-dlg', 'crop-dlg', 'present-dlg', 'keys-dlg'];
 
 document.addEventListener('keydown', (e) => {
@@ -684,10 +687,15 @@ if (new URLSearchParams(location.search).has('selftest')) {
       const q = (s) => dlgEl.querySelector(s);
       localStorage.removeItem('print.remember');
       const pending = openPrintDialog(L);
+      for (let k = 0; k < 100 && dlgEl.hidden; k++) await wait(50); // 프린터 목록이 늦으면 창도 늦게 뜬다
       await wait(300);
       check('인쇄 창 열림', dlgEl.hidden, false);
       // 용지: 기본은 프린터에 설정된 용지 (Acrobat 처럼)
       const paperReady = async () => { for (let k = 0; k < 200 && /확인 중/.test(q('#pd-paper-size').textContent); k++) await wait(50); };
+      await paperReady();
+      // 프린터 목록은 늦게 올 수 있다 (Windows 가 바쁠 때): 채워질 때까지 기다린 뒤 용지도 다시 기다림
+      for (let k = 0; k < 200 && !q('#pd-printer').options.length; k++) await wait(50);
+      await wait(100);
       await paperReady();
       const printerName = q('#pd-printer').value;
       const fromWin = printerName ? await window.api.printerPaper(printerName) : null;
@@ -1178,6 +1186,108 @@ if (new URLSearchParams(location.search).has('selftest')) {
       await L.undo();
       await L.rg.ready;
       check('되돌리기 → 영역 없음·배지 없음', [L.rg.data.regions.flat().length, L.thumbs.items.some((el2) => !el2.querySelector('.rg-badge').hidden)], [0, false]);
+    }
+    // 정답 효과: 편집(가리기·형광펜·동그라미·글자) → 완료 → PDF 저장 → 발표(클릭마다 하나씩·직접 클릭·이전·A) → Esc
+    {
+      L.setViewMode('continuous');
+      L.chooseZoom('width');
+      L.setSelection([]);
+      L.goTo(0, { instant: true });
+      await wait(300);
+      const dragOn = (page, [ax, ay], [bx, by]) => {
+        const sheet = L.main.items[page].querySelector('.sheet');
+        const r = sheet.getBoundingClientRect();
+        const at = (fx2, fy) => ({ clientX: r.left + r.width * fx2, clientY: r.top + r.height * fy, bubbles: true, button: 0, pointerId: 1 });
+        sheet.dispatchEvent(new PointerEvent('pointerdown', at(ax, ay)));
+        L.main.el.dispatchEvent(new PointerEvent('pointermove', at((ax + bx) / 2, (ay + by) / 2)));
+        L.main.el.dispatchEvent(new PointerEvent('pointerup', at(bx, by)));
+      };
+      tb.answers.click();
+      for (let k = 0; k < 40 && !L.rg.editing; k++) await wait(50);
+      check('정답 효과 편집 켜짐 (가리기 도구, 버튼 눌림)', [L.rg.editing, L.rg.tool, L.root.classList.contains('ans-tool'), tb.answers.classList.contains('on'), tb.regions.classList.contains('on')],
+        [true, 'cover', true, true, false]);
+      const toolBtn = (t) => L.root.querySelector(`.region-bar [data-tool="${t}"]`);
+      dragOn(0, [0.1, 0.1], [0.3, 0.15]);
+      toolBtn('mark').click();
+      dragOn(0, [0.1, 0.2], [0.4, 0.25]);
+      toolBtn('circle').click();
+      dragOn(0, [0.5, 0.2], [0.56, 0.26]);
+      toolBtn('text').click();
+      dragOn(0, [0.1, 0.3], [0.4, 0.35]);
+      await wait(50);
+      const ed = L.main.el.querySelector('.ans-editor');
+      check('글자 도구: 끌면 정답 입력 칸', !!ed, true);
+      if (ed) { ed.value = '정답 is'; ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }
+      check('정답 효과 4개 (종류·순서·글자)', L.rg.draftAnswers[0].map((a) => a.t + (a.s ? `:${a.s}` : '')), ['cover', 'mark', 'circle', 'text:정답 is']);
+      check('편집 화면 번호·글자', [[...L.main.el.querySelectorAll('.ans-no')].map((e) => e.textContent), L.main.el.querySelector('.ans-text .ans-t').textContent], [['1', '2', '3', '4'], '정답 is']);
+      dragOn(0, [0.6, 0.6], [0.8, 0.65]);
+      await wait(50);
+      const ed2 = L.main.el.querySelector('.ans-editor');
+      if (ed2) ed2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      check('글자를 비워 두고 Esc → 지움', [L.rg.draftAnswers[0].length, !!L.main.el.querySelector('.ans-editor')], [4, false]);
+      // 글자 고치기: 두 번 누르기
+      L.main.el.querySelector('.ans-box.ans-text').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await wait(50);
+      const ed3 = L.main.el.querySelector('.ans-editor');
+      check('두 번 누르면 고치기 (원래 글자)', ed3 && ed3.value, '정답 is');
+      if (ed3) { ed3.value = 'are'; ed3.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }
+      check('고친 글자', L.rg.draftAnswers[0][3].s, 'are');
+      // 영역 도구로 바꾸면 영역 추가 (정답 효과는 그대로)
+      toolBtn('region').click();
+      dragOn(0, [0.05, 0.05], [0.95, 0.5]);
+      check('영역 도구: 영역 추가, 정답 효과 그대로', [L.rg.draft[0].length, L.rg.draftAnswers[0].length, tb.regions.classList.contains('on')], [1, 4, true]);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      for (let k = 0; k < 100 && (L.rg.editing || ctx.busy); k++) await wait(50);
+      await L.rg.ready;
+      const saved = await ops.getPresentation(await L.getBytes());
+      check('완료 → PDF 에 정답 효과 저장', [saved.answers[0].map((a) => a.t), saved.answers[0][3].s, saved.regions[0].length], [['cover', 'mark', 'circle', 'text'], 'are', 1]);
+      const ab = L.thumbs.items[0].querySelector('.ans-thumb-badge');
+      check('축소판 정답 배지·알림', [ab.hidden, ab.textContent, L.thumbs.items[0].title], [false, '✓4', '1쪽 · 발표 영역 1개 · 정답 효과 4개']);
+
+      // 발표
+      await L.present();
+      const pr = () => document.querySelector('.presenter');
+      for (let k = 0; k < 60 && !(pr() && pr().querySelector('.pr-world').style.transform); k++) await wait(50);
+      await wait(600);
+      const { currentPresenter } = await import('./presenter.js');
+      const P = currentPresenter();
+      const el = pr();
+      const on = () => [...el.querySelectorAll('.pr-fx .fx')].map((x) => x.classList.contains('on'));
+      const key = (k) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+      check('발표: 이 화면 정답 4개, 모두 가려짐', [P.at, P.stepItems, on()], [0, [0, 1, 2, 3], [false, false, false, false]]);
+      check('글자 효과: 칸 안에 맞춤', (() => { const t = el.querySelector('.fx-text'); return t.firstChild.offsetWidth <= t.offsetWidth + 0.5 && parseFloat(t.style.fontSize) > 1; })(), true);
+      key('ArrowRight');
+      check('다음 → 1번 정답만 (가리기 걷힘)', on(), [true, false, false, false]);
+      // 3번(동그라미) 자리를 직접 클릭 → 그것만
+      {
+        const [x0, y0, x1, y1] = (await import('./present.mjs')).toViewportRect(P.page.vp, saved.answers[0][2].r);
+        const { z, ox, oy } = P.view;
+        const cx = ((x0 + x1) / 2) * z + ox;
+        const cy = ((y0 + y1) / 2) * z + oy;
+        el.dispatchEvent(new PointerEvent('pointerdown', { clientX: cx, clientY: cy, bubbles: true, button: 0, pointerId: 1 }));
+        el.dispatchEvent(new PointerEvent('pointerup', { clientX: cx, clientY: cy, bubbles: true, button: 0, pointerId: 1 }));
+      }
+      check('정답 자리 클릭 → 그것만 보임', on(), [true, false, true, false]);
+      key('ArrowLeft');
+      check('이전 → 마지막에 보인 것 다시 가림', on(), [true, false, false, false]);
+      key('a');
+      check('A → 모두 보이기', on(), [true, true, true, true]);
+      key('a');
+      check('A 한 번 더 → 모두 가리기', on(), [false, false, false, false]);
+      for (let k = 0; k < 4; k++) key('ArrowRight');
+      check('다음 4번 → 모두 보임, 아직 같은 화면', [on(), P.at], [[true, true, true, true], 0]);
+      key('ArrowRight');
+      for (let k = 0; k < 40 && P.at === 0; k++) await wait(50);
+      check('다 보인 뒤 다음 → 다음 화면', P.at, 1);
+      key('ArrowLeft');
+      for (let k = 0; k < 40 && P.at === 1; k++) await wait(50);
+      await wait(100);
+      check('돌아오면 보인 그대로', [P.at, on()], [0, [true, true, true, true]]);
+      key('Escape');
+      await wait(300);
+      await L.undo();
+      await L.rg.ready;
+      check('되돌리기 → 정답 효과 없음·배지 없음', [L.rg.data.answers.flat().length, L.thumbs.items[0].querySelector('.ans-thumb-badge').hidden], [0, true]);
     }
     // 단축키 설정 창: Ctrl+L 을 [발표 시작]에서 [발표 영역 지정]으로 옮기기 → 실제로 동작 → 모두 기본값
     {

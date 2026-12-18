@@ -176,7 +176,7 @@ const tests = {
     assert.deepEqual(got.options, { show: 'context', mask: 'white', emptyPages: 'skip' });
     // 영역 없는 PDF 는 빈 목록·기본 설정
     const none = await ops.getPresentation(fx('labeled-b.pdf'));
-    assert.deepEqual(none, { regions: [[], [], []], options: { ...present.PRESENT_DEFAULTS } });
+    assert.deepEqual(none, { regions: [[], [], []], answers: [[], [], []], options: { ...present.PRESENT_DEFAULTS } });
     // 지우면 키도 없어짐
     const cleared = await ops.getPresentation(await ops.setPresentation(b, { regions: [[], [], [], [], []], options: {} }));
     assert.deepEqual(cleared.regions, [[], [], [], [], []]);
@@ -190,6 +190,41 @@ const tests = {
     assert.deepEqual(await count(await ops.copyPagesInto(b, [2], fx('labeled-b.pdf'), 1)), [0, 2, 0, 0]);
     assert.deepEqual(await count(await ops.rotatePages(b, { 2: 90 })), [1, 0, 2, 0, 0]);
     assert.deepEqual(await count(await ops.deletePages(b, [0])), [0, 2, 0, 0]);
+  },
+  async '정답 효과: 저장 → 읽기 (한글 글자·순서·종류), 틀린 값은 버림, 쪽을 따라감'() {
+    const answers = [
+      [{ t: 'text', r: [100, 200, 10, 180], s: '주어 ①' }, { t: 'mark', r: [1, 2, 3, 4] }],
+      [],
+      [{ t: 'cover', r: [5, 5, 50, 20] }, { t: 'circle', r: [0, 0, 9, 9] }, { t: 'nope', r: [0, 0, 1, 1] }, { t: 'mark', r: [1, 2] }],
+      [], [],
+    ];
+    const b = await ops.setPresentation(fx('labeled-a.pdf'), { regions: [[], [], [], [], []], answers, options: {} });
+    const got = await ops.getPresentation(b);
+    assert.deepEqual(got.answers, [
+      [{ t: 'text', r: [10, 180, 100, 200], s: '주어 ①' }, { t: 'mark', r: [1, 2, 3, 4] }],
+      [],
+      [{ t: 'cover', r: [5, 5, 50, 20] }, { t: 'circle', r: [0, 0, 9, 9] }],
+      [], [],
+    ]);
+    assert.equal(await ops.answerCountInfo(b), 2);
+    // answers 를 빼고 쓰면 그대로, 빈 목록이면 지움
+    const kept = await ops.setPresentation(b, { regions: [[[1, 1, 2, 2]], [], [], [], []], options: {} });
+    assert.equal((await ops.getPresentation(kept)).answers[2].length, 2);
+    const cleared = await ops.setPresentation(b, { regions: [[], [], [], [], []], answers: [[], [], [], [], []], options: {} });
+    assert.equal(await ops.answerCountInfo(cleared), 0);
+    const count = async (bytes) => (await ops.getPresentation(bytes)).answers.map((r) => r.length);
+    assert.deepEqual(await count(await ops.movePages(b, [2], 0)), [2, 2, 0, 0, 0]);
+    assert.deepEqual(await count(await ops.deletePages(b, [0])), [0, 2, 0, 0]);
+  },
+  '정답 효과: 단계마다 보일 것 (영역 안 가운데만, 쪽 전체는 모두)'() {
+    const answers = [[{ t: 'mark', r: [10, 10, 20, 20] }, { t: 'text', r: [100, 100, 120, 110], s: 'a' }, { t: 'cover', r: [15, 90, 25, 130] }]];
+    const regions = [[[0, 0, 50, 50], [0, 80, 200, 200]]];
+    assert.deepEqual(present.stepAnswers(answers, regions, { page: 0, region: 0 }), [0]);
+    assert.deepEqual(present.stepAnswers(answers, regions, { page: 0, region: 1 }), [1, 2]);
+    assert.deepEqual(present.stepAnswers(answers, [[]], { page: 0, region: null }), [0, 1, 2]);
+    assert.deepEqual(present.stepAnswers([], regions, { page: 0, region: 0 }), []);
+    assert.equal(present.normalizeAnswer({ t: 'text', r: [0, 0, 1, 1] }).s, '');
+    assert.equal(present.normalizeAnswer({ t: 'mark', r: [0, 0, 1, NaN] }), null);
   },
   async '발표 영역 개수 표시(문서 정보): 저장할 때마다 실제와 같음'() {
     const b = await ops.setPresentation(fx('labeled-a.pdf'), { regions: [[[1, 1, 2, 2]], [], [[3, 3, 4, 4], [5, 5, 6, 6]], [], []], options: {} });

@@ -74,3 +74,40 @@ export function wheelFactor(deltaY, fine) {
   const notches = Math.max(-5, Math.min(5, -deltaY / 100));
   return (fine ? 1.05 : 1.2) ** notches;
 }
+
+// ---------- 정답 효과 ----------
+// 쪽마다 목록 [{ t, r, s }]: t 종류, r PDF 좌표 [x0, y0, x1, y1], s 글자(글자 효과만). 목록 순서대로 하나씩 보인다.
+//   cover  가리기: 정답 위를 가려 두었다가 걷어 냄
+//   mark   형광펜: 정답 위에 형광펜을 왼쪽부터 긋기 (객관식·선택형)
+//   circle 동그라미: 정답에 동그라미 그리기
+//   text   글자: 빈칸에 정답 글자를 써 넣기 (주관식)
+export const ANSWER_TYPES = Object.freeze(['cover', 'mark', 'circle', 'text']);
+
+/** 읽은 값 하나를 바로잡기 (틀리면 null) */
+export function normalizeAnswer(a) {
+  if (!a || !ANSWER_TYPES.includes(a.t) || !Array.isArray(a.r) || a.r.length !== 4) return null;
+  const r = a.r.map(Number);
+  if (!r.every(Number.isFinite)) return null;
+  const out = { t: a.t, r: normRect(r) };
+  if (a.t === 'text') out.s = String(a.s == null ? '' : a.s);
+  return out;
+}
+
+/**
+ * 한 단계에서 차례로 보일 정답 효과 (그 쪽 목록의 번호, 목록 순서).
+ * 영역 단계면 가운데가 그 영역 안에 있는 것만, 쪽 전체 단계면 그 쪽 전부.
+ */
+export function stepAnswers(answers, regions, step) {
+  const list = (answers && answers[step.page]) || [];
+  const reg = step.region === null ? null : normRect(regions[step.page][step.region]);
+  const out = [];
+  list.forEach((a, i) => {
+    if (reg) {
+      const cx = (a.r[0] + a.r[2]) / 2;
+      const cy = (a.r[1] + a.r[3]) / 2;
+      if (cx < reg[0] || cx > reg[2] || cy < reg[1] || cy > reg[3]) return;
+    }
+    out.push(i);
+  });
+  return out;
+}

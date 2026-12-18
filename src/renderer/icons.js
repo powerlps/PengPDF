@@ -33,6 +33,14 @@ export const ICONS = {
   present: svg(`<rect x="1.5" y="2.5" width="17" height="11" rx="1" fill="#fff" stroke="#566070"/><path d="M8 5.5v5l4.5-2.5z" fill="#d35400"/><path d="M10 13.5v3M6 18h8" stroke="#566070" stroke-width="1.4"/>`),
   // 발표 영역: 쪽 위 점선 상자 + 번호
   regions: svg(`${PAGE}<rect x="6.5" y="8" width="7" height="6" fill="#fde7d2" stroke="#d35400" stroke-dasharray="1.6 1"/><circle cx="6.5" cy="8" r="2.6" fill="#d35400"/><path d="M6 6.8l.9-.5v3.4" stroke="#fff" stroke-width=".9" fill="none"/>`),
+  // 정답 효과: 쪽 위 형광펜 줄 + 체크
+  answers: svg(`${PAGE}<rect x="6" y="8.5" width="8" height="3.2" fill="#ffd43b" opacity=".85"/><path d="M7 14.5h6" stroke="#9aa9bd"/><circle cx="14.5" cy="14.5" r="4.2" fill="#7048e8" stroke="#5f3dc4"/><path d="M12.5 14.6l1.4 1.4 2.6-2.8" fill="none" stroke="#fff" stroke-width="1.5"/>`),
+  // 발표 편집 도구
+  tRegion: svg(`<rect x="2.5" y="4.5" width="15" height="11" fill="#fde7d2" stroke="#d35400" stroke-dasharray="2 1.2"/><circle cx="4.5" cy="5.5" r="3" fill="#d35400"/><path d="M4.1 4.4l.8-.4v3" stroke="#fff" stroke-width="1"/>`),
+  tCover: svg(`<rect x="2.5" y="5.5" width="15" height="9" rx="1" fill="#fff3bf" stroke="#c79100" stroke-dasharray="2 1.2"/><text x="10" y="13.3" font-size="8.5" font-weight="bold" text-anchor="middle" fill="#c79100" font-family="Arial">?</text>`),
+  tMark: svg(`<rect x="1.5" y="6.5" width="17" height="7" rx="1" fill="#ffd43b"/><path d="M4 10h12" stroke="#5f5f5f" stroke-width="1.5"/>`),
+  tCircle: svg(`<path d="M5.5 10h9" stroke="#5f5f5f" stroke-width="1.5"/><ellipse cx="10" cy="10" rx="8" ry="5.5" fill="none" stroke="#e03131" stroke-width="1.8" transform="rotate(-6 10 10)"/>`),
+  tText: svg(`<path d="M2.5 16.5h15" stroke="#9aa9bd" stroke-width="1.2"/><text x="10" y="14.5" font-size="11" font-weight="bold" text-anchor="middle" fill="#e03131" font-family="Arial">Ab</text>`),
   presentSettings: svg(`<rect x="1.5" y="2.5" width="17" height="11" rx="1" fill="#fff" stroke="#566070"/><rect x="5" y="5" width="7" height="5.5" fill="#222"/><rect x="7" y="6.5" width="3" height="2.5" fill="#fff"/><circle cx="15" cy="15" r="3.4" fill="#7d8796"/><circle cx="15" cy="15" r="1.3" fill="#fff"/>`),
   // 단축키: 키보드
   keyboard: svg(`<rect x="1" y="5" width="18" height="11" rx="1.5" fill="#fff" stroke="#566070"/><path d="M3.5 7.5h1.5M6.5 7.5H8M9.5 7.5H11M12.5 7.5H14M15 7.5h1.5M3.5 10.2h1.5M6.5 10.2H8M9.5 10.2H11M12.5 10.2H14M15 10.2h1.5" stroke="#3d6db3" stroke-width="1.6"/><path d="M6 13h8" stroke="#566070" stroke-width="1.6"/>`),

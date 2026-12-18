@@ -544,8 +544,8 @@ export class InkBoard {
         break;
       case 'lock': this.locked = !this.locked; this.paintPanel(); this.p.hint(this.locked ? '화면 고정: 휠·끌기로 움직이지 않음' : '화면 고정 풀림'); break;
       case 'fold': this.folded = !this.folded; this.paintPanel(); break;
-      case 'prev': this.p.go(-1); break;
-      case 'next': this.p.go(1); break;
+      case 'prev': this.p.prev(); break;
+      case 'next': this.p.next(); break;
       default:
     }
   }

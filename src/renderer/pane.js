@@ -768,7 +768,7 @@ export class Pane {
   /** 자르기 도구 켜기: 본문에서 남길 영역을 끌어서 고른 뒤 Enter */
   startCrop() {
     if (!this.count || ctx.busy) return;
-    if (this.rg.editing) { ctx.status('발표 영역 지정을 먼저 끝내 주세요. (완료 Enter · 취소 Esc)', 'error'); return; }
+    if (this.rg.editing) { ctx.status('발표 편집을 먼저 끝내 주세요. (완료 Enter · 취소 Esc)', 'error'); return; }
     if (this.cropping) { this.endCrop(); return; }
     Object.values(ctx.panes).forEach((p) => { if (p !== this && p.cropping) p.endCrop(); });
     this.cropping = true;
@@ -962,7 +962,7 @@ export class Pane {
   async present() {
     if (!this.count || isPresenting()) return;
     await this.rg.ready;
-    const data = this.rg.current || { regions: this.sizes.map(() => []), options: { ...PRESENT_DEFAULTS } };
+    const data = this.rg.current || { regions: this.sizes.map(() => []), answers: this.sizes.map(() => []), options: { ...PRESENT_DEFAULTS } };
     await startPresentation(this, data);
   }
 

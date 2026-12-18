@@ -490,6 +490,7 @@ async function otherWindowStates() {
   return { others, states };
 }
 
+const SELFTEST_LIMIT_S = Number(process.env.PDFV_SELFTEST_LIMIT) || 90;
 async function runSelftest() {
   const win = firstWin;
   const out = SELFTEST_OUT;
@@ -499,7 +500,7 @@ async function runSelftest() {
     const diag = process.env.PDFV_DIAG;
     const perf = process.env.PDFV_PERF;
     // 렌더러 쪽에서 멈추면 90초 뒤 실패로 끝낸다 (화면·로그는 남김)
-    const limit = new Promise((_, reject) => setTimeout(() => reject(new Error('자체 점검 시간 초과(90초)')), 90000));
+    const limit = new Promise((_, reject) => setTimeout(() => reject(new Error(`자체 점검 시간 초과(${SELFTEST_LIMIT_S}초)`)), SELFTEST_LIMIT_S * 1000));
     result = await Promise.race([limit, win.webContents.executeJavaScript(perf
       ? `window.__perf(${JSON.stringify(perf)})`
       : diag

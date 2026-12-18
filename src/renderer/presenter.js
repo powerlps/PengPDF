@@ -1,11 +1,13 @@
 // 발표(프레젠테이션) 화면: 전체 화면에 한 단계(영역 또는 쪽 전체)씩.
 // 휠 = 확대·축소, Ctrl+휠 = 미세 조절, 끌기 = 이동, 클릭·→·PgDn·Space = 다음, 오른쪽 클릭·←·PgUp = 이전, Esc = 끝.
+// 정답 효과: 단계 안에 정답 효과가 있으면 클릭·다음 키마다 하나씩 보이고(다 보이면 다음 단계), 이전 키는 마지막 것을 다시 가린다.
+//     정답 자리를 직접 클릭하면 그것만 보인다. A = 이 단계 정답 모두 보이기/가리기.
 // P = 판서 (ink-board.js): 판서 중에는 마우스로 쓰고, 넘기기는 키보드·패널의 < > 로.
 //     판서는 발표를 끝낼 때 문서에 넣는다 (저장하면 PDF 에 들어가고, 다음 발표 때 다시 보임).
 //
 // 그리기: 쪽 전체를 한 번 그려 둔 그림(base)을 CSS 변환으로 바로 따라 움직이고, 움직임이 멈추면
 // 화면에 보이는 부분만 화면 해상도로 다시 그린 그림(detail)을 얹는다 → 확대해도 또렷하고 반응이 빠르다.
-import { buildSteps, startStep, fitView, zoomAt, wheelFactor, normalizeOptions, toViewportRect } from './present.mjs';
+import { buildSteps, startStep, fitView, zoomAt, wheelFactor, normalizeOptions, toViewportRect, stepAnswers } from './present.mjs';
 import { shortcuts } from './shortcuts-dialog.js';
 import { InkBoard, loadInk, saveInk } from './ink-board.js';
 
@@ -21,7 +23,7 @@ export function isPresenting() { return !!current; }
 /** 자체 점검용: 열려 있는 발표 */
 export const currentPresenter = () => current;
 
-/** 발표 시작. data: { regions, options } (쪽마다 PDF 좌표 영역) */
+/** 발표 시작. data: { regions, answers, options } (쪽마다 PDF 좌표 영역·정답 효과) */
 export async function startPresentation(pane, data) {
   if (current || !pane.pdf || !pane.count) return null;
   current = new Presenter(pane, data);  await current.open();
@@ -33,6 +35,10 @@ class Presenter {
     this.pane = pane;
     this.pdf = pane.pdf;
     this.regions = data.regions;
+    this.answers = data.answers || [];
+    this.shown = new Set(); // 보인 정답 효과 'page:index'
+    this.revealed = []; // 보인 순서 (이전 키로 하나씩 다시 가리기)
+    this.stepItems = []; // 지금 단계의 정답 효과 번호
     this.options = normalizeOptions(data.options);
     this.steps = buildSteps(this.regions, pane.count, this.options);
     this.at = startStep(this.steps, pane.current);
@@ -54,6 +60,7 @@ class Presenter {
     el.innerHTML = `
       <div class="pr-world"><canvas class="pr-base"></canvas></div>
       <canvas class="pr-detail"></canvas>
+      <div class="pr-fx"></div>
       <div class="pr-hint"></div>
       <div class="pr-empty" hidden>발표할 쪽이 없습니다 (영역 없는 쪽 건너뛰기). Esc 로 끝내기</div>`;
     document.body.append(el);
@@ -61,6 +68,7 @@ class Presenter {
     this.world = el.querySelector('.pr-world');
     this.base = el.querySelector('.pr-base');
     this.detail = el.querySelector('.pr-detail');
+    this.fx = el.querySelector('.pr-fx');
     this.hintEl = el.querySelector('.pr-hint');
     this.ink = new InkBoard(this);
     this.ink.mount(el);
@@ -107,7 +115,9 @@ class Presenter {
       this.page = { index: step.page, obj: page, vp };
       await this.drawBase(token);
       if (token !== this.token) return;
+      this.buildFx();
     }
+    this.stepItems = stepAnswers(this.answers, this.regions, step);
     const { vp } = this.page;
     // 영역(PDF 좌표) → 보이는 쪽 좌표(pt)
     this.rect = step.region === null ? [0, 0, vp.width, vp.height]
@@ -176,6 +186,7 @@ class Presenter {
     this.view = v;
     const { z, ox, oy } = v;
     this.world.style.transform = `translate(${ox}px, ${oy}px) scale(${z})`;
+    this.fx.style.transform = this.world.style.transform;
     // 영역만 보이기: 영역 밖은 가린다 (배경색 = 가림 색, 쪽 그림은 영역만 남김)
     const only = this.isRegionOnly;
     this.el.style.background = only ? MASK_COLOR[this.options.mask] : '#000';
@@ -186,6 +197,7 @@ class Presenter {
     } else {
       this.world.style.clipPath = '';
     }
+    this.fx.style.clipPath = this.world.style.clipPath;
     this.detail.hidden = true;
     if (this.detailTask) { this.detailTask.cancel(); this.detailTask = null; }
     clearTimeout(this.detailTimer);
@@ -226,6 +238,109 @@ class Presenter {
     this.detail = c;
   }
 
+  // ---------- 정답 효과 ----------
+  /** 이 쪽의 정답 효과를 쪽 좌표(pt)로 놓는다 (보인 것은 바로 보인 채로) */
+  buildFx() {
+    const { vp, index: page } = this.page;
+    const fx = this.fx;
+    fx.innerHTML = '';
+    fx.classList.add('instant');
+    Object.assign(fx.style, { width: `${vp.width}px`, height: `${vp.height}px` });
+    const list = this.answers[page] || [];
+    list.forEach((a, i) => {
+      const [x0, y0, x1, y1] = toViewportRect(vp, a.r);
+      const w = x1 - x0;
+      const h = y1 - y0;
+      const el = document.createElement('div');
+      el.className = `fx fx-${a.t}`;
+      el.dataset.i = i;
+      Object.assign(el.style, { left: `${x0}px`, top: `${y0}px`, width: `${w}px`, height: `${h}px` });
+      if (a.t === 'cover') {
+        el.textContent = '?';
+        el.style.fontSize = `${Math.min(h, w) * 0.7}px`;
+      } else if (a.t === 'circle') {
+        const sw = Math.max(1.2, Math.min(w, h) * 0.07);
+        const pad = sw * 0.6;
+        el.innerHTML = `<svg viewBox="0 0 ${w} ${h}"><ellipse pathLength="1" cx="${w / 2}" cy="${h / 2}" rx="${Math.max(1, w / 2 + pad)}" ry="${Math.max(1, h / 2 + pad)}" stroke-width="${sw}" transform="rotate(-3 ${w / 2} ${h / 2})"/></svg>`;
+      } else if (a.t === 'text') {
+        const span = document.createElement('span');
+        span.textContent = a.s || '';
+        el.append(span);
+      }
+      if (this.shown.has(`${page}:${i}`)) el.classList.add('on');
+      fx.append(el);
+      if (a.t === 'text') this.fitText(el, w, h, a.s || '');
+    });
+    // 보인 것은 바로, 이후 바뀜은 움직임으로
+    requestAnimationFrame(() => requestAnimationFrame(() => fx.classList.remove('instant')));
+  }
+
+  /** 글자 효과: 칸 높이에 맞춘 뒤, 넘치면 폭에 맞춰 줄인다 */
+  fitText(el, w, h, s) {
+    const span = el.firstChild;
+    const lines = Math.max(1, s.split('\n').length);
+    let size = (h * 0.82) / lines / 1.05;
+    el.style.fontSize = `${size}px`;
+    const tw = span.offsetWidth;
+    if (tw > w * 0.98 && tw > 0) size *= (w * 0.98) / tw;
+    el.style.fontSize = `${Math.max(1, size)}px`;
+  }
+
+  key(i) { return `${this.steps[this.at].page}:${i}`; }
+
+  setShown(i, on) {
+    const k = this.key(i);
+    if (on === this.shown.has(k)) return;
+    if (on) { this.shown.add(k); this.revealed.push(k); }
+    else { this.shown.delete(k); this.revealed = this.revealed.filter((x) => x !== k); }
+    if (this.page && this.page.index === this.steps[this.at].page) {
+      const el = this.fx.querySelector(`.fx[data-i="${i}"]`);
+      if (el) el.classList.toggle('on', on);
+    }
+  }
+
+  /** 지금 단계에서 아직 안 보인 정답 효과 */
+  get pending() { return this.stepItems.filter((i) => !this.shown.has(this.key(i))); }
+
+  /** 다음: 안 보인 정답이 있으면 하나 보이기, 없으면 다음 단계 */
+  next() {
+    const left = this.pending;
+    if (left.length) { this.setShown(left[0], true); this.hint(); return; }
+    this.go(1);
+  }
+
+  /** 이전: 이 단계에서 마지막으로 보인 정답을 다시 가리기, 없으면 이전 단계 */
+  prev() {
+    const page = this.steps[this.at] && this.steps[this.at].page;
+    const mine = new Set(this.stepItems.map((i) => `${page}:${i}`));
+    const last = [...this.revealed].reverse().find((k) => mine.has(k));
+    if (last) { this.setShown(Number(last.split(':')[1]), false); this.hint(); return; }
+    this.go(-1);
+  }
+
+  /** A: 이 단계 정답을 모두 보이기 (다 보였으면 모두 가리기) */
+  toggleAll() {
+    if (!this.stepItems.length) { this.hint('이 화면에는 정답 효과가 없습니다'); return; }
+    const show = this.pending.length > 0;
+    this.stepItems.forEach((i) => this.setShown(i, show));
+    this.hint();
+  }
+
+  /** 화면 점(sx, sy)에 있는 안 보인 정답 효과 (이 단계의 것만) */
+  answerAt(sx, sy) {
+    if (!this.view || !this.page || !this.stepItems.length) return -1;
+    const { z, ox, oy } = this.view;
+    const x = (sx - ox) / z;
+    const y = (sy - oy) / z;
+    const list = this.answers[this.page.index] || [];
+    const pad = 4 / z; // 작은 것도 누르기 쉽게 (화면 4px)
+    for (const i of this.pending) {
+      const [x0, y0, x1, y1] = toViewportRect(this.page.vp, list[i].r);
+      if (x >= x0 - pad && x <= x1 + pad && y >= y0 - pad && y <= y1 + pad) return i;
+    }
+    return -1;
+  }
+
   // ---------- 이동 ----------
   go(delta) {
     const next = this.at + delta;
@@ -260,8 +375,9 @@ class Presenter {
     const step = this.steps[this.at];
     if (!text && step) {
       const list = this.regions[step.page] || [];
+      const n = this.stepItems.length;
       text = `${step.page + 1} / ${this.pane.count}쪽${step.region !== null ? ` · 영역 ${step.region + 1}/${list.length}` : ''}`
-        + `   (${this.at + 1}/${this.steps.length})`;
+        + `${n ? ` · 정답 ${n - this.pending.length}/${n}` : ''}   (${this.at + 1}/${this.steps.length})`;
     }
     this.hintEl.textContent = text || '';
     this.hintEl.classList.add('on');
@@ -281,8 +397,9 @@ class Presenter {
       const act = {
         pInk: () => { this.ink.setOn(!this.ink.on); this.hint(this.ink.on ? '판서 켜짐 — 마우스로 쓰세요' : '판서 끔'); },
         pEnd: () => this.close(),
-        pNext: () => this.go(1),
-        pPrev: () => this.go(-1),
+        pNext: () => this.next(),
+        pPrev: () => this.prev(),
+        pAnswers: () => this.toggleAll(),
         pFirst: () => this.goTo(0),
         pLast: () => this.goTo(this.steps.length - 1),
         pZoomIn: () => this.zoom(1.2),
@@ -326,7 +443,10 @@ class Presenter {
         el.removeEventListener('pointermove', move);
         el.removeEventListener('pointerup', up);
         el.classList.remove('panning');
-        if (!dragging) this.go(1); // 끌지 않고 클릭 → 다음
+        if (!dragging) { // 끌지 않고 클릭 → 누른 정답(없으면 다음)
+          const i = this.answerAt(start.x, start.y);
+          if (i >= 0) { this.setShown(i, true); this.hint(); } else this.next();
+        }
       };
       el.addEventListener('pointermove', move);
       el.addEventListener('pointerup', up);
@@ -334,7 +454,7 @@ class Presenter {
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       if (this.ink.wants(e) || e.target.closest('.ink-panel, .ink-badge, .ink-text')) return; // 판서 중 오른쪽 클릭은 넘기지 않음
-      this.go(-1);
+      this.prev();
     });
 
     // 마우스를 가만히 두면 화살표를 숨긴다

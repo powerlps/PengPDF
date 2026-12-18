@@ -1,7 +1,7 @@
 // PDF 페이지 조작 (pdf-lib). 모든 함수는 바이트를 받아 새 바이트를 돌려준다.
 // 렌더러와 Node 테스트가 같은 파일을 쓰도록 상대 경로로 pdf-lib 를 가져온다.
 import { PDFDocument, PDFName, PDFArray, PDFNumber, PDFDict, PDFPageLeaf, PDFRawStream, decodePDFRawStream, degrees } from '../../node_modules/pdf-lib/dist/pdf-lib.esm.js';
-import { normalizeOptions, normRect } from './present.mjs';
+import { normalizeOptions, normRect, normalizeAnswer } from './present.mjs';
 
 const load = (bytes) => PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
 
@@ -10,6 +10,7 @@ const load = (bytes) => PDFDocument.load(bytes, { ignoreEncryption: true, update
 const save = (doc) => {
   syncRegionCount(doc);
   syncInkCount(doc);
+  syncAnswerCount(doc);
   return doc.save({ addDefaultPage: false });
 };
 
@@ -276,7 +277,7 @@ export async function regionCountInfo(bytes) {
   return (info instanceof PDFDict && info.lookupMaybe(PDFName.of(REGION_COUNT_INFO), PDFNumber)?.asNumber()) || 0;
 }
 
-/** 발표 영역과 설정 읽기: { regions: 쪽마다 [[x0,y0,x1,y1], ...], options } */
+/** 발표 영역·정답 효과·설정 읽기: { regions: 쪽마다 [[x0,y0,x1,y1], ...], answers: 쪽마다 [{ t, r, s }], options } */
 export async function getPresentation(bytes) {
   const doc = await load(bytes);
   const regions = doc.getPages().map((page) => {
@@ -291,13 +292,14 @@ export async function getPresentation(bytes) {
     }
     return out;
   });
+  const answers = doc.getPages().map(readAnswers);
   const d = doc.catalog.lookupMaybe(PRESENT_KEY, PDFDict);
   const options = normalizeOptions({ show: nameOf(d, 'Show'), mask: nameOf(d, 'Mask'), emptyPages: nameOf(d, 'EmptyPages') });
-  return { regions, options };
+  return { regions, answers, options };
 }
 
-/** 발표 영역과 설정 쓰기. regions 의 길이는 쪽 수와 같아야 한다 (빈 쪽은 []) */
-export async function setPresentation(bytes, { regions, options }) {
+/** 발표 영역·정답 효과·설정 쓰기. regions·answers 의 길이는 쪽 수와 같아야 한다 (빈 쪽은 []). answers 를 빼면 그대로 둔다 */
+export async function setPresentation(bytes, { regions, answers, options }) {
   const doc = await load(bytes);
   const ctx = doc.context;
   doc.getPages().forEach((page, i) => {
@@ -305,9 +307,52 @@ export async function setPresentation(bytes, { regions, options }) {
     if (!list.length) { page.node.delete(REGIONS_KEY); return; }
     page.node.set(REGIONS_KEY, ctx.obj(list.map((r) => r.map((v) => Math.round(v * 100) / 100))));
   });
+  if (answers) doc.getPages().forEach((page, i) => writeAnswers(doc, page, answers[i]));
   const o = normalizeOptions(options);
   doc.catalog.set(PRESENT_KEY, ctx.obj({ Show: PDFName.of(o.show), Mask: PDFName.of(o.mask), EmptyPages: PDFName.of(o.emptyPages) }));
   return save(doc);
+}
+
+// ---------- 정답 효과 ----------
+// 쪽마다 /PengPDFAnswers = 압축한 스트림(UTF-8 JSON [{ t, r, s }], present.mjs 의 normalizeAnswer). 좌표는 PDF 기본 좌표.
+// 문서 정보에 정답 효과가 있는 쪽 수(PengPDFAnswerPages)를 적어, 파일 전체를 읽지 않고 있는지 알 수 있게 한다.
+const ANSWERS_KEY = PDFName.of('PengPDFAnswers');
+export const ANSWER_COUNT_INFO = 'PengPDFAnswerPages';
+
+function syncAnswerCount(doc) {
+  let n = 0;
+  doc.catalog.Pages().traverse((node) => {
+    if (node instanceof PDFPageLeaf && node.get(ANSWERS_KEY)) n++;
+  });
+  const key = PDFName.of(ANSWER_COUNT_INFO);
+  if (n) { doc.getInfoDict().set(key, PDFNumber.of(n)); return; }
+  const ref = doc.context.trailerInfo.Info;
+  const info = ref && doc.context.lookup(ref);
+  if (info instanceof PDFDict && info.has(key)) info.delete(key);
+}
+
+function readAnswers(page) {
+  try {
+    const st = page.node.lookupMaybe(ANSWERS_KEY, PDFRawStream);
+    if (!st) return [];
+    const list = JSON.parse(new TextDecoder().decode(decodePDFRawStream(st).decode()));
+    return Array.isArray(list) ? list.map(normalizeAnswer).filter(Boolean) : [];
+  } catch { return []; }
+}
+
+function writeAnswers(doc, page, list) {
+  const clean = (list || []).map(normalizeAnswer).filter(Boolean)
+    .map((a) => ({ ...a, r: a.r.map((v) => Math.round(v * 100) / 100) }));
+  if (!clean.length) { page.node.delete(ANSWERS_KEY); return; }
+  page.node.set(ANSWERS_KEY, doc.context.register(doc.context.flateStream(new TextEncoder().encode(JSON.stringify(clean)))));
+}
+
+/** 문서 정보의 정답 효과 쪽 수 (테스트·점검용) */
+export async function answerCountInfo(bytes) {
+  const doc = await load(bytes);
+  const ref = doc.context.trailerInfo.Info;
+  const info = ref && doc.context.lookup(ref);
+  return (info instanceof PDFDict && info.lookupMaybe(PDFName.of(ANSWER_COUNT_INFO), PDFNumber)?.asNumber()) || 0;
 }
 
 // ---------- 판서 ----------

@@ -37,6 +37,7 @@ export const ACTIONS = [
 
   { id: 'present', scope: 'main', group: '발표', label: '발표 시작', keys: ['F5', 'Ctrl+L'], input: true },
   { id: 'regions', scope: 'main', group: '발표', label: '발표 영역 지정', keys: [] },
+  { id: 'answers', scope: 'main', group: '발표', label: '정답 효과 편집', keys: [] },
 
   { id: 'pNext', scope: 'present', group: '발표 화면', label: '다음', keys: ['ArrowRight', 'ArrowDown', 'PageDown', 'Space', 'Enter'] },
   { id: 'pPrev', scope: 'present', group: '발표 화면', label: '이전', keys: ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'] },
@@ -47,6 +48,7 @@ export const ACTIONS = [
   { id: 'pFit', scope: 'present', group: '발표 화면', label: '화면에 맞춤', keys: ['0', 'R'] },
   { id: 'pEnd', scope: 'present', group: '발표 화면', label: '발표 끝', keys: ['Escape'] },
   { id: 'pInk', scope: 'present', group: '발표 화면', label: '판서 켜기/끄기', keys: ['P'] },
+  { id: 'pAnswers', scope: 'present', group: '발표 화면', label: '이 화면 정답 모두 보이기/가리기', keys: ['A'] },
 
   { id: 'iPen', scope: 'ink', group: '판서 중', label: '펜', keys: ['1'] },
   { id: 'iMarker', scope: 'ink', group: '판서 중', label: '형광펜', keys: ['2'] },
@@ -64,7 +66,8 @@ export const ACTIONS = [
 
 /** 바꿀 수 없는 키·마우스 (설정 창에 안내만) */
 export const FIXED = [
-  ['발표 영역 지정 중', 'Enter 완료 · Esc 취소 · Del 고른 영역 지우기'],
+  ['발표 편집 중', 'Enter 완료 · Esc 취소 · Del 고른 것 지우기 · 글자 정답은 두 번 눌러 고치기'],
+  ['발표 화면 정답 효과', '클릭·다음 키 = 다음 정답(다 보이면 다음 화면) · 이전 키 = 마지막 정답 다시 가리기 · 정답 자리를 직접 클릭하면 그것만 보이기'],
   ['자르기 중', 'Enter 자르기 설정 · Esc 취소'],
   ['본문', 'Ctrl+휠 확대/축소 · 끌어서 글자 고르기'],
   ['발표 화면', '휠 확대/축소 · Ctrl+휠 미세 조절 · 끌어서 이동 · 클릭 다음 · 오른쪽 클릭 이전'],

@@ -44,7 +44,7 @@ export class Strip {
       el.dataset.index = i;
       if (this.kind === 'thumb') {
         el.draggable = true;
-        el.innerHTML = '<div class="frame"><div class="sheet"></div><span class="rg-badge" hidden></span><span class="ink-thumb-badge" hidden><svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z" fill="currentColor"/></svg></span></div><div class="num"></div>';
+        el.innerHTML = '<div class="frame"><div class="sheet"></div><span class="rg-badge" hidden></span><span class="ans-thumb-badge" hidden></span><span class="ink-thumb-badge" hidden><svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z" fill="currentColor"/></svg></span></div><div class="num"></div>';
         el.querySelector('.num').textContent = `${i + 1}`;
       } else {
         el.innerHTML = '<div class="sheet"></div>';
