@@ -1,6 +1,6 @@
 // PDF 페이지 조작 (pdf-lib). 모든 함수는 바이트를 받아 새 바이트를 돌려준다.
 // 렌더러와 Node 테스트가 같은 파일을 쓰도록 상대 경로로 pdf-lib 를 가져온다.
-import { PDFDocument, PDFName, PDFArray, PDFNumber, PDFDict, PDFPageLeaf, PDFRawStream, decodePDFRawStream, degrees } from '../../node_modules/pdf-lib/dist/pdf-lib.esm.js';
+import { PDFDocument, PDFName, PDFArray, PDFNumber, PDFDict, PDFPageLeaf, PDFRawStream, PDFStream, decodePDFRawStream, degrees } from '../../node_modules/pdf-lib/dist/pdf-lib.esm.js';
 import { normalizeOptions, normRect, normalizeAnswer } from './present.mjs';
 
 const load = (bytes) => PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
@@ -11,8 +11,39 @@ const save = (doc) => {
   syncRegionCount(doc);
   syncInkCount(doc);
   syncAnswerCount(doc);
+  renumberGenerations(doc);
   return doc.save({ addDefaultPage: false });
 };
+
+// 세대 번호가 0 이 아닌 객체(예: 고쳐 쓴 문서의 '3298 1 R' 인 문서 뿌리)를 pdf-lib 가 저장하면
+// 객체 스트림·상호 참조에 세대가 맞지 않게 들어가 pdf.js 가 상호 참조를 못 읽는다.
+// 그러면 문서 정보(발표 영역·정답 효과·판서 개수)가 사라져 영역이 없는 문서로 보인다.
+// 저장 전에 그런 객체를 세대 0 인 새 번호로 옮기고, 가리키는 곳을 모두 바꾼다.
+function renumberGenerations(doc) {
+  const ctx = doc.context;
+  const map = new Map();
+  for (const [ref] of ctx.enumerateIndirectObjects()) if (ref.generationNumber !== 0) map.set(ref, null);
+  if (!map.size) return;
+  for (const old of map.keys()) {
+    const ref = ctx.nextRef();
+    map.set(old, ref);
+    ctx.assign(ref, ctx.lookup(old));
+    ctx.delete(old);
+  }
+  const fix = (obj) => {
+    if (obj instanceof PDFStream) obj = obj.dict;
+    if (obj instanceof PDFDict) {
+      for (const [k, v] of obj.entries()) if (map.has(v)) obj.set(k, map.get(v)); else if (v instanceof PDFDict || v instanceof PDFArray) fix(v);
+    } else if (obj instanceof PDFArray) {
+      for (let i = 0; i < obj.size(); i++) {
+        const v = obj.get(i);
+        if (map.has(v)) obj.set(i, map.get(v)); else if (v instanceof PDFDict || v instanceof PDFArray) fix(v);
+      }
+    }
+  };
+  for (const [, obj] of ctx.enumerateIndirectObjects()) fix(obj);
+  for (const key of ['Root', 'Info', 'Encrypt']) if (map.has(ctx.trailerInfo[key])) ctx.trailerInfo[key] = map.get(ctx.trailerInfo[key]);
+}
 
 const norm = (deg) => ((deg % 360) + 360) % 360;
 

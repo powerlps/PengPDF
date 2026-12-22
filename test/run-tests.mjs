@@ -234,6 +234,24 @@ const tests = {
     assert.equal(await ops.regionCountInfo(await ops.copyPagesInto(b, [2], fx('labeled-b.pdf'), 0)), 2);
     assert.equal(await ops.regionCountInfo(fx('labeled-b.pdf')), 0);
   },
+  async '세대 번호 1 인 문서 뿌리: 저장 뒤에도 pdf.js 가 발표 영역 개수를 읽음'() {
+    // 고쳐 쓴(증분 저장) PDF 처럼 문서 뿌리가 '1 1 R' 인 문서를 손으로 만든다
+    const objs = ['1 1 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n'];
+    let s = '%PDF-1.5\n';
+    const at = objs.map((o) => { const n = s.length; s += o; return n; });
+    const xref = s.length;
+    s += `xref\n0 4\n0000000000 65535 f \n${String(at[0]).padStart(10, '0')} 00001 n \n`
+      + at.slice(1).map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')
+      + `trailer\n<< /Size 4 /Root 1 1 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    const b = await ops.setPresentation(new TextEncoder().encode(s), { regions: [[[10, 10, 100, 100]]], options: {} });
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const doc = await pdfjs.getDocument({ data: b.slice(), verbosity: 0 }).promise;
+    const custom = (await doc.getMetadata()).info.Custom;
+    assert.equal(custom && custom.get(ops.REGION_COUNT_INFO), 1);
+    assert.deepEqual((await ops.getPresentation(b)).regions, [[[10, 10, 100, 100]]]);
+  },
   async '발표 순서: 영역마다 한 단계, 영역 없는 쪽은 전체(또는 건너뛰기)'() {
     const regions = [[[0, 0, 1, 1], [1, 1, 2, 2]], [], [[0, 0, 1, 1]]];
     assert.deepEqual(present.buildSteps(regions, 3, { emptyPages: 'show' }),
